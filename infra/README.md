@@ -18,12 +18,11 @@
 
 **Manual setup checklist** (one-time per environment; tick each for uat, then prod):
 
-1. **Resource group and plan.** Choose the Linux plan. UAT should not share prod Mapper's `carrot` plan, so UAT load can't affect prod. Decide whether prod CMR shares `carrot` or gets its own plan. After the first Bicep deploy, download each app's publish profile (`az webapp deployment list-publishing-profiles --xml -n <app> -g <rg>`). Store it as a GitHub environment secret (`uat` / `production`), along with the app-name variables.
+1. **Resource group and plan.** Choose the Linux plan. UAT should not share prod Mapper's `dare-apps` plan, so UAT load can't affect prod. Decide whether prod CMR shares `carrot` or gets its own plan. After the first Bicep deploy, download each app's publish profile (`az webapp deployment list-publishing-profiles --xml -n <app> -g <rg>`). Store it as a GitHub environment secret (`uat` / `production`), along with the app-name variables.
 2. **Database** on the existing PG flexible server:
    - `CREATE DATABASE cmr_uat` / `cmr`
    - a login role per environment that owns only that database
    - check that `pg_trgm` is in `azure.extensions`
-   - add the apps' outbound IPs to the PG firewall: `az webapp show --query possibleOutboundIpAddresses`
 3. **Storage.** Prod reuses the existing `registry-sssom` container. UAT gets its own container (e.g. `registry-sssom-uat`) so test imports never touch prod files. Give the **api and worker** identities (`principalId` outputs) Storage Blob Data Contributor on the container, or use a connection string from Key Vault.
 4. **Key Vault.** Add the secrets: DB password, `SECRET_KEY`, `NEXTAUTH_SECRET`, the Keycloak `cmr-web` client secret, and the storage connection string if one is used. Give each app's `principalId` the Key Vault Secrets User role. Reference the secrets from app settings as `@Microsoft.KeyVault(SecretUri=…)`.
 5. **Keycloak** realm `CARROT-REGISTRY` (a separate realm, or a `-UAT` realm, for uat):
@@ -35,5 +34,5 @@
    - **worker also:** `REGISTRY_IMPORT_MAX_ACTIVE_RUNS`
    - **web:** `WEBSITES_PORT=3000`, `BACKEND_URL=https://<api-host>`, `NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID=cmr-web`, `KEYCLOAK_CLIENT_SECRET`
    - **optional:** `APPLICATIONINSIGHTS_CONNECTION_STRING`
-7. **Custom domains and certificates.** Proposed names: `registry.carrot.ac.uk` → web, `registry-api.carrot.ac.uk` → api, with `uat-` variants. For each: add a CNAME and an `asuid` TXT record, then add an App Service managed certificate and bind it in the portal or CLI. This stays out of Bicep, because a hostname binding in Bicep would reset the SSL binding on every deploy.
+7. **Custom domains and certificates.** Proposed names: `registry.carrot.ac.uk` → web, `api.registry.carrot.ac.uk` → api (production), `uat.registry.carrot.ac.uk` → web, `uat.api.registry.carrot.ac.uk` → api (uat). For each: add a CNAME and an `asuid` TXT record, then add an App Service managed certificate and bind it in the portal or CLI. This stays out of Bicep, because a hostname binding in Bicep would reset the SSL binding on every deploy.
 8. **Mapper side.** Point Mapper's `CMR_URL`/`CMR_API_URL` and the `mapper-<env>` client credentials at this environment.

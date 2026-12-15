@@ -26,6 +26,10 @@ Mapper users must still be able to publish a scan report straight to CMR. Mapper
 
 ## Delivery order and how releases flow
 
+**Timescale**: This WP should be done before Phase 2 of CoFind.
+**Domain**: Use the default Azure App Service domain for uat and prod first. Then use the custom domains for official release.
+**Monitoring**: Use status monitor (Upptime bot). Add the domains to track into https://github.com/Health-Informatics-UoN/carrot-status. Also use Azure analytics/logs/alerts.
+
 **Two separate mechanisms, as in Mapper:**
 
 - **Bicep creates the infrastructure.** It's run **by hand**, rarely: once to create uat, once to create prod, and again only when an app's configuration changes. It is not part of CI.
@@ -174,7 +178,7 @@ What Airflow does give us, and how CMR keeps it:
 
 ## 5. Bicep: see "Task: CMR App Service Bicep (uat + prod)" below. It replaces the earlier Container Apps example.
 
-## 6. Data migration and cutover (runbook, in the CMR repo `docs/migration.md`)
+## 6. Data migration and cutover
 
 1. **Before cutover:** CMR uat and prod are deployed and tested. Register the `mapper-<env>` clients. Deploy Mapper with `REGISTRY_MODE=embedded` and the new code behind the flag.
 2. **Freeze:**
@@ -198,8 +202,8 @@ What Airflow does give us, and how CMR keeps it:
    - download an existing version (blob keys are unchanged, because storage is reused);
    - run a search;
    - do a test direct publish from Mapper to CMR.
-6. **Switch over:** set Mapper `REGISTRY_MODE=external` and turn on the `/registry` redirect. Re-enable publishing.
-7. **Clean up** after a retention period, e.g. one release later:
+6. **Switch over:** set Mapper `REGISTRY_MODE=external` and turn on the `/registry` redirect (from Mapper, point to "/" of CMR). Re-enable publishing.
+7. **Clean up** after a retention period, i.e., one month after the release:
    - remove the registry app models and migrations from Mapper (a migration that drops the `registry_*` tables);
    - remove `registry_import` from Mapper's Airflow;
    - remove the `registry-sssom` container creation from `automatic_queue_and_containers_creation.py`;
@@ -207,7 +211,7 @@ What Airflow does give us, and how CMR keeps it:
 
    Keep the notification types so existing notifications still display.
 
-**Rollback before step 7:** flip the flag back to `embedded`. Mapper's data was frozen, not deleted. Anything published in CMR after the switch would have to be re-run.
+**Rollback before step 7:** This should not happen. If there are any serious problems, we should fix them ASAP for CMR.
 
 ## Critical files
 
@@ -246,6 +250,7 @@ What Airflow does give us, and how CMR keeps it:
   - log in to CMR through Keycloak and upload an SSSOM file;
   - publish a scan report from Mapper, then check the publisher shows the Mapper username and the Mapper notification arrives;
   - withdraw a version from Mapper.
+- **Load testing**: Run load tests on the CMR API and web app to ensure it can handle the expected traffic/load. Test with the largest SSSOM file and the most concurrent users.
 - **Bicep:** run `az bicep build` and `az deployment group what-if` against uat, then deploy uat and run the migration runbook on uat with a copy of the production registry tables before the real cutover.
 
 ---
