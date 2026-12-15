@@ -30,7 +30,7 @@ Mapper users must still be able to publish a scan report straight to CMR. Mapper
 **Domain**: Use the default Azure App Service domain for uat and prod first. Then use the custom domains for official release.
 **Monitoring**: Use status monitor (Upptime bot). Add the domains to track into https://github.com/Health-Informatics-UoN/carrot-status. Also use Azure analytics/logs/alerts.
 
-**Two separate mechanisms, as in Mapper:**
+**Two separate mechanisms for CMR:**
 
 - **Bicep creates the infrastructure.** It's run **by hand**, rarely: once to create uat, once to create prod, and again only when an app's configuration changes. It is not part of CI.
 - **GitHub Actions ships the code** (the same pattern as Mapper's `release.yml` → `deploy.test.yml` / `deploy.production.yml`):
