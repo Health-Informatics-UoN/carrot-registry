@@ -24,6 +24,29 @@ Mapper users must still be able to publish a scan report straight to CMR. Mapper
 - Imports run on CMR's own worker, without Airflow.
 - CMR moves to a new GitHub repository.
 
+## Delivery order and how releases flow
+
+**Two separate mechanisms, as in Mapper:**
+
+- **Bicep creates the infrastructure.** It's run **by hand**, rarely: once to create uat, once to create prod, and again only when an app's configuration changes. It is not part of CI.
+- **GitHub Actions ships the code** (the same pattern as Mapper's `release.yml` → `deploy.test.yml` / `deploy.production.yml`):
+  1. **Every merge to `main`:** `release.yml` builds and pushes the `backend` and `frontend` images. On success it triggers `deploy.uat.yml` (`on: workflow_run`), which runs `azure/webapps-deploy` with publish profiles to put the new images on the **uat** `api`, `worker` and `web` apps.
+  2. **Prod:** `deploy.production.yml` is started by hand (`workflow_dispatch`) with a release tag. It checks the images exist, needs approval through the `production` environment, and deploys the same three apps.
+
+So uat always runs the latest `main`, and prod gets an approved release.
+
+Creating uat in phase 0 shows these problems on day one, not at cutover.
+
+| Phase                               | Code                                                                                        | Infra (by hand)                                                                                                                                              | Done when                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| **0. Foundation**                   | New repo, an empty Django app with `/health`, Dockerfiles, `release.yml` + `deploy.uat.yml` | Run Bicep for **uat**. Work through the README checklist for uat: DB, storage, Key Vault, the `CARROT-REGISTRY` realm, app settings, publish-profile secrets | A merge to `main` lands on uat automatically, and the uat api reaches Postgres, blob storage and the Keycloak JWKS |
+| **1. Port the backend**             | Registry app, `Publisher`/`Account`, JWT auth, integration endpoints                        | —                                                                                                                                                            | Ported tests pass, and migrations run on uat at startup                                                            |
+| **2. Worker**                       | `run_import_worker` + the ported import modules                                             | Worker app settings (`REGISTRY_IMPORT_MAX_ACTIVE_RUNS`)                                                                                                      | An SSSOM upload on uat imports end to end                                                                          |
+| **3. Frontend**                     | CMR Next.js with Keycloak login                                                             | uat custom domain + managed certificate                                                                                                                      | Login, browse, upload and import-status pages work on uat                                                          |
+| **4. Mapper integration**           | `cmr_client`, `registry_publish` DAG, `REGISTRY_MODE` flag                                  | `mapper-test` Keycloak client; `CMR_*` settings on Mapper's test environment                                                                                 | Mapper test publishes to CMR uat                                                                                   |
+| **5. Prod environment + rehearsal** | `import_from_mapper` command, `deploy.production.yml`                                       | Run Bicep for **prod**. README checklist for prod                                                                                                            | Migration rehearsed on uat with a copy of prod registry data; uat signed off                                       |
+| **6. Cutover, then clean up**       | §6 runbook                                                                                  | —                                                                                                                                                            | —                                                                                                                  |
+
 ## What currently ties CMR to Mapper (each one must be cut)
 
 | Coupling                                                                                                                     | Where                                                                                   | Replacement                                                                                                 |
@@ -61,7 +84,7 @@ The import validation and load code itself is already self-contained. Apart from
   frontend/          Next.js (registry pages + upload + import status)
   infra/             main.bicep + modules/, params/*.bicepparam
   keycloak/          cmr-realm.json (no secrets; secrets come from env at import)
-  .github/workflows  release.yml (reuse health-informatics-uon/workflows), deploy.yml
+  .github/workflows  release.yml (reuse health-informatics-uon/workflows), deploy.uat.yml, deploy.production.yml
   docker-compose.yml local dev: pg + keycloak + rustfs/azurite + api + worker + web
   ```
 - Copy these small Mapper utilities rather than depending on Mapper:
@@ -129,7 +152,7 @@ The import validation and load code itself is already self-contained. Apart from
   - SSSOM upload moves to CMR only.
 - Feature flag `REGISTRY_MODE=embedded|external`, so Mapper can switch over at cutover and switch back if needed.
 
-## 4. Import worker (replaces Airflow): will it be slower? No.
+## 4. Import worker (replaces Airflow):
 
 The import is sequential SQL work inside Postgres: parse, COPY into staging, validate, then INSERT…SELECT into terms and mappings. Its run time depends on the database, not the orchestrator. The DAG runs its 5 steps one after another with no parallel work, so Airflow adds scheduler and task start-up delay (seconds per task) and XCom overhead, but no speed-up.
 
@@ -149,41 +172,11 @@ What Airflow does give us, and how CMR keeps it:
   - XCom becomes the job's fields.
 - Run it as its own Container App with min 1 replica, sized for large files (e.g. 2 vCPU / 4 GiB). Check memory use against the largest existing import.
 
-## 5. Bicep (`infra/`), Azure Container Apps
-
-**`main.bicep` parameters:**
-
-- `env`, `location`, image tag
-- existing PG server name and resource group
-- existing storage account name and resource group
-- `keycloakIssuer`, custom domains
-
-**Modules:**
-
-- `monitoring.bicep`: Log Analytics and App Insights.
-- `identity.bicep`: a user-assigned managed identity.
-- `keyvault.bicep`: Key Vault for Django `SECRET_KEY`, `NEXTAUTH_SECRET`, Keycloak client secrets and the DB password. The identity gets the Key Vault Secrets User role.
-- `postgres-db.bicep`: an `existing` flexible server plus `flexibleServers/databases` named `cmr`. It also checks that `pg_trgm` is in `azure.extensions`; it should already be there, because the registry uses it today.
-- `storage-access.bicep`: an `existing` storage account in its own resource group, scoped across resource groups. It gives the identity the Storage Blob Data Contributor role on the `registry-sssom` container. If `StorageService` doesn't support managed identity yet, use a connection string from Key Vault for now.
-- `containerapps.bicep`: one managed environment with these apps (secrets come from Key Vault references):
-  - `cmr-api`: Django + gunicorn, external ingress
-  - `cmr-web`: Next.js, external ingress, custom domain
-  - `cmr-worker`: no ingress
-  - `cmr-migrate`: a Container Apps **Job**, manual trigger, runs `manage.py migrate`
-
-**Database role:** Bicep can't create Postgres roles. A runbook step creates `cmr_app` with `CONNECT` and ownership on the `cmr` database only, and no access to Mapper's database. Optionally use a Microsoft Entra principal for the managed identity instead.
-
-**CI** (`deploy.yml`, GitHub OIDC `azure/login`):
-
-1. `az deployment group create -f infra/main.bicep -p params/<env>.bicepparam`
-2. run the `cmr-migrate` job
-3. `az containerapp update --image` for api, worker and web
-
-**Keycloak realm:** imported with `keycloak-config-cli`, run in a workflow step. It is not done in Bicep.
+## 5. Bicep: see "Task: CMR App Service Bicep (uat + prod)" below. It replaces the earlier Container Apps example.
 
 ## 6. Data migration and cutover (runbook, in the CMR repo `docs/migration.md`)
 
-1. **Before cutover:** deploy CMR to dev and test. Register the `mapper-<env>` clients. Deploy Mapper with `REGISTRY_MODE=embedded` and the new code behind the flag.
+1. **Before cutover:** CMR uat and prod are deployed and tested. Register the `mapper-<env>` clients. Deploy Mapper with `REGISTRY_MODE=embedded` and the new code behind the flag.
 2. **Freeze:**
    - Turn off publishing and upload in Mapper with the flag.
    - Wait until no `registry_importjob` is PENDING or RUNNING.
@@ -253,4 +246,68 @@ What Airflow does give us, and how CMR keeps it:
   - log in to CMR through Keycloak and upload an SSSOM file;
   - publish a scan report from Mapper, then check the publisher shows the Mapper username and the Mapper notification arrives;
   - withdraw a version from Mapper.
-- **Bicep:** run `az bicep build` and `az deployment group what-if` against dev, then deploy dev and run the migration runbook on a copy of the production registry tables before the real cutover.
+- **Bicep:** run `az bicep build` and `az deployment group what-if` against uat, then deploy uat and run the migration runbook on uat with a copy of the production registry tables before the real cutover.
+
+---
+
+# Task: CMR App Service Bicep (uat + prod)
+
+## Context
+
+CMR runs on App Service like Mapper, not on Container Apps.
+
+**In scope for Bicep:** only the web apps (api, web, worker), their system identity, and safe platform settings.
+
+**Managed by hand, and only documented:** Keycloak, storage, Key Vault and access to it, secrets and app settings, the database, and custom domains/certificates.
+
+The app names come out as `carrot-registry-uat-api`, `carrot-registry-prod-web`, and so on.
+
+## Files (in `infra/`)
+
+```
+infra/
+  main.bicep                      # the 3 CMR web apps for one environment
+  modules/container-webapp.bicep  # one Linux container web app (used for api, worker, web)
+  params/uat.bicepparam
+  params/prod.bicepparam
+  README.md                       # deploy commands + manual setup checklist
+```
+
+These files use placeholders, because the repo is public. The real plan id can come from a GitHub environment variable that overrides the placeholder: `-p appServicePlanId=$PLAN_ID`.
+Read the README for more details.
+
+---
+
+# Notes
+
+## Worker tech
+
+The worker is plain Python inside the CMR Django codebase. It needs no new infrastructure: no Celery, no Redis, no Airflow.
+
+- **Same image as the api.** It runs as `python manage.py run_import_worker`, a Django management command, so it shares the models, settings, `StorageService` and DB config.
+- **The queue is Postgres itself.** The `registry_importjob` table already holds every job. The worker claims the next PENDING job with `SELECT … FOR UPDATE SKIP LOCKED`, which is atomic, so two workers never take the same job.
+  - **Waking up:** the API runs `NOTIFY cmr_import` on commit and the worker `LISTEN`s, so a job starts within about a second. A 30s poll is the fallback.
+- **Import code:** the existing `libs/registry_import/*` modules are ported nearly as they are. They are already plain Python and SQL (`csv` parsing, `COPY` into staging, `INSERT … SELECT`). The Airflow hook becomes a `psycopg` connection, and XCom becomes fields on the job.
+- **Concurrency:** up to `REGISTRY_IMPORT_MAX_ACTIVE_RUNS` jobs run at once, each in its own child process (`concurrent.futures.ProcessPoolExecutor`). A crash or memory spike then kills only that job.
+- **Robustness:** a lease (`locked_until`) is renewed while a job runs. Jobs whose lease expires because the container restarted go back to PENDING, up to N attempts. Shutdown on SIGTERM is clean, so App Service restarts and deploys don't lose work.
+- **Health:** a tiny `http.server` thread answers `/health` on port 8000. App Service needs a container to answer HTTP, otherwise it restarts it.
+- **Libraries:** Django and psycopg only, which are already dependencies.
+
+## Requirements on the CMR images (for the CMR code work, not the Bicep)
+
+- **Entrypoint.** The backend entrypoint must run `"$@"` when arguments are given; today it ignores them. The default (no arguments) runs migrate and then gunicorn. With arguments it skips migrations and runs them, so the worker doesn't race the api on migrations.
+- **Worker health endpoint.** App Service restarts a container that doesn't answer HTTP on `WEBSITES_PORT`. `run_import_worker` must therefore serve a tiny `/health` on port 8000 alongside the import loop.
+- **API health endpoint.** The api exposes `/health`.
+
+## Verification
+
+1. `az bicep build -f infra/main.bicep` and `az bicep lint`, with no warnings.
+2. In the UAT resource group, run `what-if`: it should show only the 3 sites plus their 2 credential policies each.
+3. Deploy UAT. Do the README checklist for UAT. Then check:
+   - `/health` returns 200 on api and worker;
+   - `/registry` loads on web;
+   - Keycloak login works;
+   - an SSSOM upload imports.
+4. **App settings survive a redeploy.** Set the app settings, then run `create` again with the same tag and confirm with `az webapp config appsettings list` that nothing was removed. App Service has been known to drop app settings that aren't declared when `siteConfig` is redeployed. If that happens, switch the module to merge the existing settings: `union(existing.list('appsettings').properties, {})` in a `sites/config 'appsettings'` resource, guarded for the first deploy.
+5. Redeploy with a new `imageTag` and check that `linuxFxVersion` changes and the apps restart on the new image.
+6. Repeat for prod, using a release tag.
