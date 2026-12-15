@@ -1,0 +1,256 @@
+# Plan: Split Carrot Mapping Registry (CMR) out of Carrot Mapper
+
+## Context
+
+CMR currently lives inside Mapper:
+
+- **Backend:** the Django app `app/api/registry`.
+- **Import pipeline:** an Airflow DAG at `app/airflow/dags/registry_import_dag.py` plus `libs/registry_import/*`.
+- **Frontend:** Next.js pages under `app/(public)/registry` and `components/registry`.
+
+It shares Mapper's database, its Django users (password login with a self-signed JWT, not Keycloak), its Airflow and its storage. We want CMR to be a self-contained service with:
+
+- its own repository, Docker images and Azure Bicep deployment;
+- its own database (`cmr`) on the same Postgres flexible server;
+- Keycloak for login;
+- its own import worker instead of Airflow.
+
+Mapper users must still be able to publish a scan report straight to CMR. Mapper authenticates with a service account, and CMR records the Mapper username as the publisher. Storage (the `registry-sssom` container) is reused as it is.
+
+**Decisions already made:**
+
+- Mapper calls CMR with a Keycloak service account.
+- Keycloak: a new realm `CARROT-REGISTRY` on the existing Keycloak server.
+- Imports run on CMR's own worker, without Airflow.
+- CMR moves to a new GitHub repository.
+
+## What currently ties CMR to Mapper (each one must be cut)
+
+| Coupling                                                                                                                     | Where                                                                                   | Replacement                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Foreign keys to `auth_user`: `ImportJob.submitted_by`, `Series.publisher`, `MappingSet.publisher`, `MappingSet.withdrawn_by` | `registry/models.py:155,219,278,314`                                                    | A CMR `Publisher` / `Account` model (see §2)                                                                |
+| Foreign keys to `mapping.ScanReport`: `source_scan_report` on Series and Set                                                 | `models.py:227,286`                                                                     | Plain fields `source_system`, `source_ref` (the scan report uuid) and `source_url`                          |
+| The reserved set-URI check looks up `mapping_scanreport`                                                                     | `validation.py:526`, `airflow …/queries.py:85`, `full_validate_and_load_checks.py:1131` | Reserve the namespace by caller: only Mapper clients may use `https://carrot.ac.uk/registry/mapping-sets/*` |
+| Direct publish builds the SSSOM file **inside the registry DAG** from `mapping_*`, `omop.*`, `auth_user`, `users_profile`    | `prepare_source.py:64-126`, `rules_export/*`                                            | Mapper builds the file and uploads it to CMR (see §3)                                                       |
+| The DAG writes `notifications_notification`                                                                                  | `libs/notifications.py:66-107`, `finalize.py:47`, `on_failure.py:89`                    | CMR shows job status on its own pages. Mapper polls the job and writes its own notification                 |
+| `ScanReportPermissionMixin`, `CanEditOrAdmin`, `activity_log`                                                                | `views.py:4,100`, `services.py:6,16`                                                    | Stay in Mapper, on Mapper's publish proxy view                                                              |
+| `files/views.py:11` imports `latest_published_set_metadata` for the SSSOM rules export                                       | Mapper                                                                                  | Mapper calls CMR's public read API by `set_uri`, with a short timeout and a fallback                        |
+| Airflow trigger                                                                                                              | `services/worker_service.py:123`                                                        | CMR worker (see §4)                                                                                         |
+| Admin = `is_staff`                                                                                                           | `registry/permissions.py:32`                                                            | Keycloak realm role `cmr-admin`                                                                             |
+
+The import validation and load code itself is already self-contained. Apart from the scan report lookup, it reads and writes only `registry_*` tables.
+
+---
+
+## 1. New repo: `carrot-registry`
+
+- Extract with history using `git filter-repo`. Keep these paths:
+  - `app/api/registry`
+  - `app/api/test/test_registry_*`
+  - `registry_test_helper.py`
+  - `app/airflow/dags/libs/registry_import`
+  - `app/airflow/test/test_registry_import_*`
+  - `libs/rules_export/sssom.py`, which the validation checks use
+  - the registry frontend paths
+
+  Then restructure into the layout below.
+
+- Layout:
+  ```
+  backend/           Django project "cmr" (config/, registry/, accounts/, importer/)
+  frontend/          Next.js (registry pages + upload + import status)
+  infra/             main.bicep + modules/, params/*.bicepparam
+  keycloak/          cmr-realm.json (no secrets; secrets come from env at import)
+  .github/workflows  release.yml (reuse health-informatics-uon/workflows), deploy.yml
+  docker-compose.yml local dev: pg + keycloak + rustfs/azurite + api + worker + web
+  ```
+- Copy these small Mapper utilities rather than depending on Mapper:
+  - `services/storage_service.py` (Azure/S3)
+  - `api/paginations.CustomPagination`
+- **Migrations:** start again with one `0001_initial` that matches today's schema at `0012`, plus the identity and source changes. Keep `pg_trgm` (from `0005`) and the seed reference data (from `0002`, `0010`, `0011`). Keep table names `registry_*` so the data copy is a straight one.
+
+## 2. Auth and identity (Keycloak realm `CARROT-REGISTRY`)
+
+**Realm** (`keycloak/cmr-realm.json`):
+
+- Self-registration with email verification, since anyone with an account may upload.
+- Realm role `cmr-admin`.
+- Clients:
+  - `cmr-web`: confidential, standard flow. Used by next-auth's `KeycloakProvider`.
+  - `cmr-api`: the audience. An audience mapper adds `cmr-api` to `cmr-web` tokens.
+  - `mapper-<instance>`, e.g. `mapper-central`: confidential, service account only, client role `publish-on-behalf`. Create one per Mapper deployment, so local Mappers can publish later too.
+- Secrets are injected at import time. Never commit them; the Mapper realm file currently commits one at line 854.
+
+**CMR backend:**
+
+- `accounts/authentication.py`: a DRF `KeycloakJWTAuthentication` built on PyJWT `PyJWKClient`. It caches the JWKS and checks `iss`, `aud=cmr-api` and `exp`.
+  - **Human tokens:** create or update the `Account` on first use (sub, email, name, ORCID stored as a profile field).
+  - **Service tokens:** `azp` must be a `mapper-*` client with `publish-on-behalf`.
+- **Model:** add `Publisher(id, kind[account|external], account FK null, source_system, external_username, display_name, orcid)`. All four former user foreign keys point at `Publisher`.
+  - `publisher_name()` and the `mine` filter switch to `Publisher`.
+  - Ordering by `publisher__username` becomes `publisher__display_name`.
+- **Permissions** (port `registry/permissions.py`):
+  - Admin is the `cmr-admin` role.
+  - Owner checks compare `Publisher.account`.
+  - For `external` publishers, only the same `source_system` client may manage, i.e. Mapper acting for its user. Mapper itself enforces `CanEditOrAdmin` on the scan report before calling.
+
+## 3. Publishing from Mapper (service account, username recorded)
+
+**New CMR integration endpoints:** `/api/v2/registry/integrations/`, service tokens only.
+
+- `GET series?source_ref=<sr_uuid>` returns the next versions and the latest job. This replaces `next_versions()` (`services.py:167`).
+- `POST imports/` takes a multipart SSSOM file plus JSON fields:
+  - `origin=CARROT_DIRECT_PUBLISH`
+  - `source_ref` and `source_url`
+  - `release_type`, `title`, `description`, `license`, `status`
+  - `terms_version`
+  - `publisher {username, display_name, orcid}`
+
+  CMR does the version bump, the in-flight and duplicate checks, and the advisory lock per `set_uri`. These move from `submit_direct_publish` (`services.py:188-317`). The service-client upload size limit is configurable separately.
+
+- `GET imports/<id>/`
+- `POST versions/<id>/publish|withdraw` with `acting_username`
+
+**Mapper changes** (in this repo):
+
+- `app/api/registry/` becomes a thin `cmr_client` app:
+  - A Keycloak client-credentials token cache.
+  - `ScanReportRegistryPublishView`, kept at the same URL so the frontend is unchanged. It keeps `ScanReportPermissionMixin` and the activity log, and creates a Mapper `RegistryPublishRequest(scan_report, user, cmr_job_id, status)`.
+- A new Airflow DAG `registry_publish` replaces direct publish inside `registry_import`. It reuses the existing `prepare_source.py` rules-export code, and runs:
+  1. build the SSSOM TSV (it reads `mapping_*` and `omop.*` locally, which is fine because this is Mapper);
+  2. upload it to CMR's `integrations/imports/` with the service token, including `auth_user.username` and `users_profile.orcid`;
+  3. wait for the CMR job with a deferrable or reschedule sensor;
+  4. write a Mapper notification using the existing `libs/notifications.py` helpers.
+- `files/views.py:166-185` reads set metadata from CMR's public API instead.
+- Frontend:
+  - The sidebar "Mapping Registry" item becomes an external link to `CMR_URL`.
+  - `next.config` gets a 301 redirect `/registry/:path*` → `${CMR_URL}/registry/:path*`. This keeps existing set URIs under `carrot.ac.uk/registry/mapping-sets/…` resolving.
+  - The publish dialog stays as it is.
+  - SSSOM upload moves to CMR only.
+- Feature flag `REGISTRY_MODE=embedded|external`, so Mapper can switch over at cutover and switch back if needed.
+
+## 4. Import worker (replaces Airflow): will it be slower? No.
+
+The import is sequential SQL work inside Postgres: parse, COPY into staging, validate, then INSERT…SELECT into terms and mappings. Its run time depends on the database, not the orchestrator. The DAG runs its 5 steps one after another with no parallel work, so Airflow adds scheduler and task start-up delay (seconds per task) and XCom overhead, but no speed-up.
+
+What Airflow does give us, and how CMR keeps it:
+
+- **Run history and UI:** `ImportJob` already stores status, issues, stats and timestamps, and a CMR page `/registry/imports/<id>` shows them. That page is missing today, so currently the failure notifications point at a 404.
+- **Concurrency limit:** `REGISTRY_IMPORT_MAX_ACTIVE_RUNS` becomes the worker's concurrency setting.
+- **Retries and stuck jobs:** use a lease. The worker sets `locked_until` and keeps renewing it while it runs. Jobs whose lease has expired go back to PENDING up to N attempts. The existing `REGISTRY_IMPORT_STALE_PENDING_SECONDS` logic is reused.
+
+**Design:**
+
+- `ImportJob` is the queue. A management command `manage.py run_import_worker` claims jobs with `SELECT … FOR UPDATE SKIP LOCKED`. It wakes on `LISTEN cmr_import`, which the API fires with NOTIFY on commit, so a job starts within about a second rather than at Airflow's polling interval. It also polls every 30s as a fallback.
+- It runs the ported steps in the same order: validate_params → prepare_source (upload path only) → full_validate_and_load → finalize, with on_failure on error.
+- Port each module with only light changes:
+  - `ClientSidePostgresHook` becomes a psycopg connection.
+  - The Airflow storage hooks become `StorageService`.
+  - XCom becomes the job's fields.
+- Run it as its own Container App with min 1 replica, sized for large files (e.g. 2 vCPU / 4 GiB). Check memory use against the largest existing import.
+
+## 5. Bicep (`infra/`), Azure Container Apps
+
+**`main.bicep` parameters:**
+
+- `env`, `location`, image tag
+- existing PG server name and resource group
+- existing storage account name and resource group
+- `keycloakIssuer`, custom domains
+
+**Modules:**
+
+- `monitoring.bicep`: Log Analytics and App Insights.
+- `identity.bicep`: a user-assigned managed identity.
+- `keyvault.bicep`: Key Vault for Django `SECRET_KEY`, `NEXTAUTH_SECRET`, Keycloak client secrets and the DB password. The identity gets the Key Vault Secrets User role.
+- `postgres-db.bicep`: an `existing` flexible server plus `flexibleServers/databases` named `cmr`. It also checks that `pg_trgm` is in `azure.extensions`; it should already be there, because the registry uses it today.
+- `storage-access.bicep`: an `existing` storage account in its own resource group, scoped across resource groups. It gives the identity the Storage Blob Data Contributor role on the `registry-sssom` container. If `StorageService` doesn't support managed identity yet, use a connection string from Key Vault for now.
+- `containerapps.bicep`: one managed environment with these apps (secrets come from Key Vault references):
+  - `cmr-api`: Django + gunicorn, external ingress
+  - `cmr-web`: Next.js, external ingress, custom domain
+  - `cmr-worker`: no ingress
+  - `cmr-migrate`: a Container Apps **Job**, manual trigger, runs `manage.py migrate`
+
+**Database role:** Bicep can't create Postgres roles. A runbook step creates `cmr_app` with `CONNECT` and ownership on the `cmr` database only, and no access to Mapper's database. Optionally use a Microsoft Entra principal for the managed identity instead.
+
+**CI** (`deploy.yml`, GitHub OIDC `azure/login`):
+
+1. `az deployment group create -f infra/main.bicep -p params/<env>.bicepparam`
+2. run the `cmr-migrate` job
+3. `az containerapp update --image` for api, worker and web
+
+**Keycloak realm:** imported with `keycloak-config-cli`, run in a workflow step. It is not done in Bicep.
+
+## 6. Data migration and cutover (runbook, in the CMR repo `docs/migration.md`)
+
+1. **Before cutover:** deploy CMR to dev and test. Register the `mapper-<env>` clients. Deploy Mapper with `REGISTRY_MODE=embedded` and the new code behind the flag.
+2. **Freeze:**
+   - Turn off publishing and upload in Mapper with the flag.
+   - Wait until no `registry_importjob` is PENDING or RUNNING.
+   - Mapper's `/registry` stays readable.
+3. **Export** from the Mapper DB:
+   - `pg_dump --data-only -t 'registry_*'`
+   - an export of the referenced users: `SELECT u.id, username, email, first/last name, p.orcid` for every user id in the four FK columns and in `importjob.submitted_by`
+   - a scan report export of `id, uuid` for the referenced `source_scan_report_id`s
+
+   Restore all of these into a `legacy` schema in the `cmr` database.
+
+4. **Transform:** `manage.py import_from_mapper`, idempotent, all in one transaction.
+   - Copy the tables with `INSERT … SELECT`, **keeping UUID primary keys** so URLs and set IDs stay the same, and reset sequences.
+   - Turn user ids into `Publisher` rows:
+     - Users behind a series with `source_scan_report` become `external` publishers with `source_system=mapper-central` and their username.
+     - SSSOM uploaders become `account` publishers waiting to be claimed. They are matched by verified email on their first CMR login. Pre-create Keycloak accounts for them and send set-password emails.
+   - Turn `source_scan_report_id` into `source_ref=uuid` and `source_url`.
+5. **Verify:** compare row counts per table, check a sample of mapping checksums, and run smoke tests:
+   - download an existing version (blob keys are unchanged, because storage is reused);
+   - run a search;
+   - do a test direct publish from Mapper to CMR.
+6. **Switch over:** set Mapper `REGISTRY_MODE=external` and turn on the `/registry` redirect. Re-enable publishing.
+7. **Clean up** after a retention period, e.g. one release later:
+   - remove the registry app models and migrations from Mapper (a migration that drops the `registry_*` tables);
+   - remove `registry_import` from Mapper's Airflow;
+   - remove the `registry-sssom` container creation from `automatic_queue_and_containers_creation.py`;
+   - stop Mapper's write access to the container.
+
+   Keep the notification types so existing notifications still display.
+
+**Rollback before step 7:** flip the flag back to `embedded`. Mapper's data was frozen, not deleted. Anything published in CMR after the switch would have to be re-run.
+
+## Critical files
+
+**Mapper (this repo):**
+
+- `app/api/registry/{models,services,views,permissions,validation}.py`
+- `app/api/files/views.py`
+- `app/api/services/worker_service.py`
+- `app/api/config/settings.py`
+- `app/airflow/dags/registry_import_dag.py`
+- `libs/registry_import/prepare_source.py`
+- `libs/notifications.py`
+- `app/next-client-app/components/core/menuItems.tsx`
+- `next.config.js`
+- `api/registry.ts`
+
+**Ported to the CMR repo:**
+
+- everything under `app/api/registry`
+- `libs/registry_import/*`
+- `libs/rules_export/sssom.py`
+- `services/storage_service.py`
+- the registry frontend: `app/(public)/registry/**`, `components/registry/**`, `SssomUploadForm`, `lib/registry/**`, `types/mapping-registry.ts`
+
+## Verification
+
+- **CMR unit and integration tests:**
+  - Port `test_registry_{imports,lifecycle,publish,read,upload}.py`, plus `test_registry_import_{db,validate}.py` rewritten for the worker.
+  - Add tests for JWT auth: a valid human token, a service token with and without `publish-on-behalf`, and wrong `aud` or `iss`.
+  - Add tests for `Publisher` ownership and for the reserved namespace.
+- **Worker:**
+  - Two workers must never claim the same job.
+  - An expired lease puts the job back in the queue.
+  - Compare import timings with the current Airflow run on the largest real SSSOM file.
+- **Local end-to-end** with `docker compose` running both stacks:
+  - log in to CMR through Keycloak and upload an SSSOM file;
+  - publish a scan report from Mapper, then check the publisher shows the Mapper username and the Mapper notification arrives;
+  - withdraw a version from Mapper.
+- **Bicep:** run `az bicep build` and `az deployment group what-if` against dev, then deploy dev and run the migration runbook on a copy of the production registry tables before the real cutover.
