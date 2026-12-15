@@ -26,7 +26,7 @@ Mapper users must still be able to publish a scan report straight to CMR. Mapper
 
 ## Delivery order and how releases flow
 
-**Timescale**: This WP should be done before Phase 2 of CoFind.
+**Timescale**: This WP (technical side) should be done before Phase 2 of CoFind.
 **Domain**: Use the default Azure App Service domain for uat and prod first. Then use the custom domains for official release.
 **Monitoring**: Use status monitor (Upptime bot). Add the domains to track into https://github.com/Health-Informatics-UoN/carrot-status. Also use Azure analytics/logs/alerts.
 
