@@ -12,7 +12,6 @@ import threading
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
-
 from health.server import start_health_server
 
 logger = logging.getLogger(__name__)
