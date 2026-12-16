@@ -1,0 +1,85 @@
+# Deploy to UAT
+#
+# Runs automatically after release.yml succeeds on main, so uat always runs the
+# latest main. Can also be started by hand with an image tag (e.g. to roll back).
+#
+# Deploys three App Service apps created by infra/main.bicep:
+#   api and worker  <- backend image (the worker's start command is set in Bicep)
+#   web             <- frontend image
+#
+# Needs the GitHub environment "uat" with:
+#   variables: CR_API_NAME, CR_WORKER_NAME, CR_WEB_NAME
+#   secrets:   CR_API_PUBLISH_PROFILE, CR_WORKER_PUBLISH_PROFILE, CR_WEB_PUBLISH_PROFILE
+# See infra/README.md, step 1.
+
+name: Deploy to UAT
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types:
+      - completed
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy (defaults to edge)"
+        required: false
+        default: "edge"
+
+env:
+  image-prefix: ghcr.io/health-informatics-uon/carrot-registry
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-uat
+  cancel-in-progress: false
+
+jobs:
+  deploy-to-uat:
+    # Don't deploy images from a Release run that failed (they may not exist).
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    environment: uat
+    env:
+      # From release.yml, deploy the commit's sha tag, not edge: a new tag makes
+      # App Service actually pull the new image.
+      IMAGE_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.event.inputs.image_tag || 'edge' }}
+    steps:
+      # For a hand-picked tag, check both images exist before touching any app.
+      - uses: tyriis/docker-image-tag-exists@f6610cc6a74a700a1d6ca789022ff1f57fbfec12 # v2026.6.0
+        if: ${{ github.event_name == 'workflow_dispatch' && env.IMAGE_TAG != 'edge' }}
+        with:
+          registry: ghcr.io
+          repository: health-informatics-uon/carrot-registry/backend
+          tag: ${{ env.IMAGE_TAG }}
+
+      - uses: tyriis/docker-image-tag-exists@f6610cc6a74a700a1d6ca789022ff1f57fbfec12 # v2026.6.0
+        if: ${{ github.event_name == 'workflow_dispatch' && env.IMAGE_TAG != 'edge' }}
+        with:
+          registry: ghcr.io
+          repository: health-informatics-uon/carrot-registry/frontend
+          tag: ${{ env.IMAGE_TAG }}
+
+      # api first: it runs the database migrations at startup.
+      - name: Deploy api
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ vars.CR_API_NAME }}
+          publish-profile: ${{ secrets.CR_API_PUBLISH_PROFILE }}
+          images: ${{ env.image-prefix }}/backend:${{ env.IMAGE_TAG }}
+
+      - name: Deploy worker
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ vars.CR_WORKER_NAME }}
+          publish-profile: ${{ secrets.CR_WORKER_PUBLISH_PROFILE }}
+          images: ${{ env.image-prefix }}/backend:${{ env.IMAGE_TAG }}
+
+      - name: Deploy web
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ vars.CR_WEB_NAME }}
+          publish-profile: ${{ secrets.CR_WEB_PUBLISH_PROFILE }}
+          images: ${{ env.image-prefix }}/frontend:${{ env.IMAGE_TAG }}

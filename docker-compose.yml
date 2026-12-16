@@ -1,0 +1,85 @@
+# Local development stack: Postgres, Azurite, Keycloak, and the three CR apps.
+#   cp .env.example .env
+#   docker compose up --build
+# Host ports avoid Mapper's (5432, 8000, 3000, 8080, 10000) so both stacks can run together:
+# api http://localhost:8100/health/deps, worker http://localhost:8101/health,
+# web http://localhost:3100, Keycloak admin http://localhost:8180 (admin / see .env),
+# Postgres localhost:5433, Azurite localhost:10010.
+
+x-backend: &backend
+  build: ./backend
+  env_file: .env
+  environment:
+    # Containers reach each other by service name, not localhost.
+    DB_HOST: db
+    DB_PORT: 5432
+    STORAGE_CONN_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
+    KEYCLOAK_ISSUER: http://keycloak:8080/realms/CARROT-REGISTRY
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: cr
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d cr"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite
+    command: azurite-blob --blobHost 0.0.0.0 --location /data --loose --skipApiVersionCheck
+    ports:
+      - "10010:10000"
+    volumes:
+      - azurite:/data
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.7.0
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:-admin}
+      CR_WEB_CLIENT_SECRET: ${CR_WEB_CLIENT_SECRET}
+      CR_WEB_URL: ${CR_WEB_URL:-http://localhost:3100}
+    ports:
+      - "8180:8080"
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+
+  # Creates the SSSOM container in Azurite, then exits.
+  storage-init:
+    <<: *backend
+    command: python manage.py create_storage_container
+    depends_on:
+      - azurite
+
+  api:
+    <<: *backend
+    ports:
+      - "8100:8000"
+
+  worker:
+    <<: *backend
+    command: python manage.py run_import_worker
+    ports:
+      - "8101:8000"
+
+  web:
+    build: ./frontend
+    ports:
+      - "3100:3000"
+
+volumes:
+  pgdata:
+  azurite:

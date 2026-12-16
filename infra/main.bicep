@@ -3,9 +3,9 @@ targetScope = 'resourceGroup'
 @allowed(['uat', 'prod'])
 param env string
 param location string = resourceGroup().location
-@description('Resource id of the Linux App Service plan to host CMR (create or choose it by hand; see README).')
+@description('Resource id of the Linux App Service plan to host CR (create or choose it by hand; see README).')
 param appServicePlanId string
-@description('Image tag from the CMR release workflow, e.g. 1.0.0 (prod) or edge (uat).')
+@description('Image tag from the CR release workflow, e.g. 1.0.0 (prod) or edge (uat).')
 param imageTag string
 param imageRepository string = 'ghcr.io/health-informatics-uon/carrot-registry'
 param namePrefix string = 'carrot-registry'
@@ -15,7 +15,7 @@ param tags object = {
   Environment: env
 }
 
-// The three CMR apps. api and worker share the backend image; the worker
+// The three CR apps. api and worker share the backend image; the worker
 // runs the import loop instead of gunicorn.
 var apps = [
   { role: 'api',    image: 'backend',  commandLine: '',                                  healthCheckPath: '/health' }
