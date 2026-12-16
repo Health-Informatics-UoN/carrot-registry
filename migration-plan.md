@@ -11,7 +11,7 @@ CR currently lives inside Mapper:
 It shares Mapper's database, its Django users (password login with a self-signed JWT, not Keycloak), its Airflow and its storage. We want CR to be a self-contained service with:
 
 - its own repository, Docker images and Azure Bicep deployment;
-- its own database (`CR`) on the same Postgres flexible server;
+- its own database (`cr`) on the same Postgres flexible server;
 - Keycloak for login;
 - its own import worker instead of Airflow.
 
@@ -47,7 +47,7 @@ Creating uat in phase 0 shows these problems on day one, not at cutover.
 | **1. Port the backend**             | Registry app, `Publisher`/`Account`, JWT auth, integration endpoints                        | —                                                                                                                                                            | Ported tests pass, and migrations run on uat at startup                                                            |
 | **2. Worker**                       | `run_import_worker` + the ported import modules                                             | Worker app settings (`REGISTRY_IMPORT_MAX_ACTIVE_RUNS`)                                                                                                      | An SSSOM upload on uat imports end to end                                                                          |
 | **3. Frontend**                     | CR Next.js with Keycloak login                                                              | uat custom domain + managed certificate                                                                                                                      | Login, browse, upload and import-status pages work on uat                                                          |
-| **4. Mapper integration**           | `CR_client`, `registry_publish` DAG, `REGISTRY_MODE` flag                                   | `mapper-test` Keycloak client; `CR_*` settings on Mapper's test environment                                                                                  | Mapper test publishes to CR uat                                                                                    |
+| **4. Mapper integration**           | `cr_client`, `registry_publish` DAG, `REGISTRY_MODE` flag                                   | `mapper-test` Keycloak client; `CR_*` settings on Mapper's test environment                                                                                  | Mapper test publishes to CR uat                                                                                    |
 | **5. Prod environment + rehearsal** | `import_from_mapper` command, `deploy.production.yml`                                       | Run Bicep for **prod**. README checklist for prod                                                                                                            | Migration rehearsed on uat with a copy of prod registry data; uat signed off                                       |
 | **6. Cutover, then clean up**       | §6 runbook                                                                                  | —                                                                                                                                                            | —                                                                                                                  |
 
@@ -63,7 +63,7 @@ Creating uat in phase 0 shows these problems on day one, not at cutover.
 | `ScanReportPermissionMixin`, `CanEditOrAdmin`, `activity_log`                                                                | `views.py:4,100`, `services.py:6,16`                                                    | Stay in Mapper, on Mapper's publish proxy view                                                              |
 | `files/views.py:11` imports `latest_published_set_metadata` for the SSSOM rules export                                       | Mapper                                                                                  | Mapper calls CR's public read API by `set_uri`, with a short timeout and a fallback                         |
 | Airflow trigger                                                                                                              | `services/worker_service.py:123`                                                        | CR worker (see §4)                                                                                          |
-| Admin = `is_staff`                                                                                                           | `registry/permissions.py:32`                                                            | Keycloak realm role `CR-admin`                                                                              |
+| Admin = `is_staff`                                                                                                           | `registry/permissions.py:32`                                                            | Keycloak realm role `cr-admin`                                                                              |
 
 The import validation and load code itself is already self-contained. Apart from the scan report lookup, it reads and writes only `registry_*` tables.
 
@@ -84,10 +84,10 @@ The import validation and load code itself is already self-contained. Apart from
 
 - Layout:
   ```
-  backend/           Django project "CR" (config/, registry/, accounts/, importer/)
+  backend/           Django project (config/, registry/, accounts/, importer/)
   frontend/          Next.js (registry pages + upload + import status)
   infra/             main.bicep + modules/, params/*.bicepparam
-  keycloak/          CR-realm.json (no secrets; secrets come from env at import)
+  keycloak/          CARROT-REGISTRY-realm.json (no secrets; secrets come from env at import)
   .github/workflows  release.yml (reuse health-informatics-uon/workflows), deploy.uat.yml, deploy.production.yml
   docker-compose.yml local dev: pg + keycloak + rustfs/azurite + api + worker + web
   ```
@@ -98,26 +98,26 @@ The import validation and load code itself is already self-contained. Apart from
 
 ## 2. Auth and identity (Keycloak realm `CARROT-REGISTRY`)
 
-**Realm** (`keycloak/CR-realm.json`):
+**Realm** (`keycloak/CARROT-REGISTRY-realm.json`):
 
 - Self-registration with email verification, since anyone with an account may upload.
-- Realm role `CR-admin`.
+- Realm role `cr-admin`.
 - Clients:
-  - `CR-web`: confidential, standard flow. Used by next-auth's `KeycloakProvider`.
-  - `CR-api`: the audience. An audience mapper adds `CR-api` to `CR-web` tokens.
+  - `cr-web`: confidential, standard flow. Used by next-auth's `KeycloakProvider`.
+  - `cr-api`: the audience. An audience mapper adds `cr-api` to `cr-web` tokens.
   - `mapper-<instance>`, e.g. `mapper-central`: confidential, service account only, client role `publish-on-behalf`. Create one per Mapper deployment, so local Mappers can publish later too.
 - Secrets are injected at import time. Never commit them; the Mapper realm file currently commits one at line 854.
 
 **CR backend:**
 
-- `accounts/authentication.py`: a DRF `KeycloakJWTAuthentication` built on PyJWT `PyJWKClient`. It caches the JWKS and checks `iss`, `aud=CR-api` and `exp`.
+- `accounts/authentication.py`: a DRF `KeycloakJWTAuthentication` built on PyJWT `PyJWKClient`. It caches the JWKS and checks `iss`, `aud=cr-api` and `exp`.
   - **Human tokens:** create or update the `Account` on first use (sub, email, name, ORCID stored as a profile field).
   - **Service tokens:** `azp` must be a `mapper-*` client with `publish-on-behalf`.
 - **Model:** add `Publisher(id, kind[account|external], account FK null, source_system, external_username, display_name, orcid)`. All four former user foreign keys point at `Publisher`.
   - `publisher_name()` and the `mine` filter switch to `Publisher`.
   - Ordering by `publisher__username` becomes `publisher__display_name`.
 - **Permissions** (port `registry/permissions.py`):
-  - Admin is the `CR-admin` role.
+  - Admin is the `cr-admin` role.
   - Owner checks compare `Publisher.account`.
   - For `external` publishers, only the same `source_system` client may manage, i.e. Mapper acting for its user. Mapper itself enforces `CanEditOrAdmin` on the scan report before calling.
 
@@ -140,7 +140,7 @@ The import validation and load code itself is already self-contained. Apart from
 
 **Mapper changes** (in this repo):
 
-- `app/api/registry/` becomes a thin `CR_client` app:
+- `app/api/registry/` becomes a thin `cr_client` app:
   - A Keycloak client-credentials token cache.
   - `ScanReportRegistryPublishView`, kept at the same URL so the frontend is unchanged. It keeps `ScanReportPermissionMixin` and the activity log, and creates a Mapper `RegistryPublishRequest(scan_report, user, CR_job_id, status)`.
 - A new Airflow DAG `registry_publish` replaces direct publish inside `registry_import`. It reuses the existing `prepare_source.py` rules-export code, and runs:
@@ -168,7 +168,7 @@ What Airflow does give us, and how CR keeps it:
 
 **Design:**
 
-- `ImportJob` is the queue. A management command `manage.py run_import_worker` claims jobs with `SELECT … FOR UPDATE SKIP LOCKED`. It wakes on `LISTEN CR_import`, which the API fires with NOTIFY on commit, so a job starts within about a second rather than at Airflow's polling interval. It also polls every 30s as a fallback.
+- `ImportJob` is the queue. A management command `manage.py run_import_worker` claims jobs with `SELECT … FOR UPDATE SKIP LOCKED`. It wakes on `LISTEN cr_import`, which the API fires with NOTIFY on commit, so a job starts within about a second rather than at Airflow's polling interval. It also polls every 30s as a fallback.
 - It runs the ported steps in the same order: validate_params → prepare_source (upload path only) → full_validate_and_load → finalize, with on_failure on error.
 - Port each module with only light changes:
   - `ClientSidePostgresHook` becomes a psycopg connection.
@@ -190,7 +190,7 @@ What Airflow does give us, and how CR keeps it:
    - an export of the referenced users: `SELECT u.id, username, email, first/last name, p.orcid` for every user id in the four FK columns and in `importjob.submitted_by`
    - a scan report export of `id, uuid` for the referenced `source_scan_report_id`s
 
-   Restore all of these into a `legacy` schema in the `CR` database.
+   Restore all of these into a `legacy` schema in the `cr` database.
 
 4. **Transform:** `manage.py import_from_mapper`, idempotent, all in one transaction.
    - Copy the tables with `INSERT … SELECT`, **keeping UUID primary keys** so URLs and set IDs stay the same, and reset sequences.
@@ -291,7 +291,7 @@ The worker is plain Python inside the CR Django codebase. It needs no new infras
 
 - **Same image as the api.** It runs as `python manage.py run_import_worker`, a Django management command, so it shares the models, settings, `StorageService` and DB config.
 - **The queue is Postgres itself.** The `registry_importjob` table already holds every job. The worker claims the next PENDING job with `SELECT … FOR UPDATE SKIP LOCKED`, which is atomic, so two workers never take the same job.
-  - **Waking up:** the API runs `NOTIFY CR_import` on commit and the worker `LISTEN`s, so a job starts within about a second. A 30s poll is the fallback.
+  - **Waking up:** the API runs `NOTIFY cr_import` on commit and the worker `LISTEN`s, so a job starts within about a second. A 30s poll is the fallback.
 - **Import code:** the existing `libs/registry_import/*` modules are ported nearly as they are. They are already plain Python and SQL (`csv` parsing, `COPY` into staging, `INSERT … SELECT`). The Airflow hook becomes a `psycopg` connection, and XCom becomes fields on the job.
 - **Concurrency:** up to `REGISTRY_IMPORT_MAX_ACTIVE_RUNS` jobs run at once, each in its own child process (`concurrent.futures.ProcessPoolExecutor`). A crash or memory spike then kills only that job.
 - **Robustness:** a lease (`locked_until`) is renewed while a job runs. Jobs whose lease expires because the container restarted go back to PENDING, up to N attempts. Shutdown on SIGTERM is clean, so App Service restarts and deploys don't lose work.

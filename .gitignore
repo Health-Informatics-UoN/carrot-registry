@@ -1,0 +1,28 @@
+# Python
+.venv
+__pycache__/
+*.pyc
+.pytest_cache
+.ruff_cache
+.mypy_cache
+
+# Node / Next.js
+node_modules
+.next
+next-env.d.ts
+*.tsbuildinfo
+
+# Local config and secrets
+.env
+*.env
+!.env.example
+
+# Editors and OS
+.idea
+.vscode
+.DS_Store
+
+# Agent files kept local
+CLAUDE.md
+AGENTS.md
+.claude

@@ -1,0 +1,78 @@
+# Release pipeline using health-informatics-uon/workflows reusable workflows:
+# https://github.com/Health-Informatics-UoN/workflows/blob/main/docs/samples/release.container.md
+#
+# Every merge to main builds and pushes both CR images (tagged edge and with the
+# commit sha). deploy.uat.yml then deploys them to uat. When semantic-release
+# cuts a version, the images are also tagged with it, for prod.
+name: Release
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  packages: write
+  id-token: write
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  release:
+    uses: health-informatics-uon/workflows/.github/workflows/semantic-release.yml@1.9.1
+    with:
+      node-version: "24"
+    secrets: inherit
+
+  # Used by both the api and worker apps.
+  publish-backend:
+    needs: release
+    uses: health-informatics-uon/workflows/.github/workflows/publish-container.yml@1.9.1
+    with:
+      image-name: carrot-registry/backend
+      image-description: "Carrot Registry API and import worker (Django)"
+      registry: ghcr.io
+      context: ./backend
+      dockerfile: backend/Dockerfile
+      platforms: linux/amd64,linux/arm64
+      build-args: |
+        APP_VERSION=${{ needs.release.outputs.release-tag }}
+        GIT_SHA=${{ github.sha }}
+    secrets: inherit
+
+  publish-frontend:
+    needs: release
+    uses: health-informatics-uon/workflows/.github/workflows/publish-container.yml@1.9.1
+    with:
+      image-name: carrot-registry/frontend
+      image-description: "Carrot Registry web (Next.js)"
+      registry: ghcr.io
+      context: ./frontend
+      dockerfile: frontend/Dockerfile
+      platforms: linux/amd64,linux/arm64
+      build-args: |
+        APP_VERSION=${{ needs.release.outputs.release-tag }}
+        GIT_SHA=${{ github.sha }}
+    secrets: inherit
+
+  # Promotes each edge image to semver tags (e.g. 1.2.3, 1.2, 1). Only runs when
+  # semantic-release cut a new version, and retags rather than rebuilds.
+  semver-backend:
+    needs: [release, publish-backend]
+    if: needs.release.outputs.release-created == 'true'
+    uses: health-informatics-uon/workflows/.github/workflows/semver-container.yml@1.9.1
+    with:
+      image-name: carrot-registry/backend
+      registry: ghcr.io
+      tag: ${{ needs.release.outputs.release-tag }}
+    secrets: inherit
+
+  semver-frontend:
+    needs: [release, publish-frontend]
+    if: needs.release.outputs.release-created == 'true'
+    uses: health-informatics-uon/workflows/.github/workflows/semver-container.yml@1.9.1
+    with:
+      image-name: carrot-registry/frontend
+      registry: ghcr.io
+      tag: ${{ needs.release.outputs.release-tag }}
+    secrets: inherit

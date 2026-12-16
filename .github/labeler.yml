@@ -1,0 +1,13 @@
+# Labels PRs by the paths they change (used by workflows/label.yml).
+backend:
+  - changed-files:
+      - any-glob-to-any-file: backend/**
+frontend:
+  - changed-files:
+      - any-glob-to-any-file: frontend/**
+infra:
+  - changed-files:
+      - any-glob-to-any-file: [infra/**, keycloak/**, docker-compose.yml]
+ci:
+  - changed-files:
+      - any-glob-to-any-file: .github/**
