@@ -9,7 +9,9 @@ from health.server import start_health_server
 
 
 def test_health_is_ok_without_touching_dependencies(client):
-    with mock.patch.object(checks, "run_checks") as run_checks:
+    # Patch where views looks it up: health.views did `from health.checks
+    # import run_checks`, so patching checks.run_checks would miss the call.
+    with mock.patch("health.views.run_checks") as run_checks:
         response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"

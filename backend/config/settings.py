@@ -33,6 +33,8 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",
     "health",
+    "importer",
+    "storage",
 ]
 
 MIDDLEWARE = [
