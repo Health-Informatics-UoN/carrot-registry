@@ -4,7 +4,6 @@ import urllib.request
 from unittest import mock
 
 import pytest
-
 from health import checks
 from health.server import start_health_server
 
