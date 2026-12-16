@@ -142,7 +142,7 @@ The import validation and load code itself is already self-contained. Apart from
 
 - `app/api/registry/` becomes a thin `cr_client` app:
   - A Keycloak client-credentials token cache.
-  - `ScanReportRegistryPublishView`, kept at the same URL so the frontend is unchanged. It keeps `ScanReportPermissionMixin` and the activity log, and creates a Mapper `RegistryPublishRequest(scan_report, user, CR_job_id, status)`.
+  - `ScanReportRegistryPublishView`, kept at the same URL so the frontend is unchanged. It keeps `ScanReportPermissionMixin` and the activity log, and creates a Mapper `RegistryPublishRequest(scan_report, user, cr_job_id, status)`.
 - A new Airflow DAG `registry_publish` replaces direct publish inside `registry_import`. It reuses the existing `prepare_source.py` rules-export code, and runs:
   1. build the SSSOM TSV (it reads `mapping_*` and `omop.*` locally, which is fine because this is Mapper);
   2. upload it to CR's `integrations/imports/` with the service token, including `auth_user.username` and `users_profile.orcid`;
