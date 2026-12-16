@@ -25,4 +25,4 @@ COPY --from=builder /app/next.config.ts ./next.config.ts
 
 USER nextjs
 EXPOSE 3000
-CMD ["node", "server.js"]
+CMD ["npm", "start"]
