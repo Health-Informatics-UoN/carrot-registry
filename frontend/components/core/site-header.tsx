@@ -3,6 +3,7 @@ import Link from "next/link";
 import { keycloakAccountUrl } from "@/auth/options";
 import { getSession } from "@/auth/session";
 import { SignInButton } from "@/components/auth/auth-buttons";
+import { ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./UserMenu";
 import { Home } from "lucide-react";
 
@@ -41,9 +42,12 @@ export function SiteHeader() {
             </Link>
           ))}
         </nav>
-        <Suspense fallback={<div className="h-8" />}>
-          <Account />
-        </Suspense>
+        <div className="flex items-center gap-2">
+          <Suspense fallback={<div className="h-8" />}>
+            <Account />
+          </Suspense>
+          <ThemeToggle />
+        </div>
       </div>
     </header>
   );
