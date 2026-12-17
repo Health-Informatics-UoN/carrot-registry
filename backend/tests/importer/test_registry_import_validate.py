@@ -7,11 +7,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 import pytest
-from importer.sssom import write_sssom_tsv
 from importer.steps.full_validate_and_load_checks import (
     CARROT_MAPPING_SET_NAMESPACE,
     DRAFT,
@@ -33,6 +32,10 @@ from importer.steps.full_validate_and_load_checks import (
 from importer.steps.full_validate_and_load_parse import decode, parse_sssom
 
 SPEC_DIR = Path(__file__).parents[2] / "importer" / "sssom_spec"
+# Files written by Carrot Mapper's SSSOM exporter
+# (carrot-mapper: app/airflow/dags/libs/rules_export/sssom.py). Regenerate
+# them when its output changes.
+FIXTURES = Path(__file__).parent / "fixtures"
 
 VOCAB = Vocabulary(
     predicates={
@@ -195,43 +198,7 @@ def test_extension_slots_and_unknown_columns_go_to_extra_metadata():
 
 
 def test_carrot_export_round_trips_with_term_parts():
-    rules = [
-        {
-            "sr_concept_id": 1,
-            "source_table": "t.csv",
-            "source_field": "sex",
-            "term_mapping_value": "M/F",
-            "dest_field": "gender_concept_id",
-            "concept_id": 8507,
-            "concept_name": "MALE",
-            "creation_type": "M",
-            "concept_domain": "Gender",
-            "concept_vocabulary": "Gender",
-            "vocabulary_version": "v5.0",
-            "created_at": datetime(2026, 11, 3, tzinfo=UTC),
-        },
-        {
-            "sr_concept_id": 2,
-            "source_table": "t.csv",
-            "source_field": "smoker",
-            "term_mapping_value": None,
-            "dest_field": "observation_concept_id",
-            "concept_id": 4298794,
-            "concept_name": "Smoker",
-            "creation_type": "V",
-            "created_at": datetime(2026, 11, 3, tzinfo=UTC),
-        },
-    ]
-    text = write_sssom_tsv(
-        rules,
-        created=datetime(2026, 11, 4, tzinfo=UTC),
-        set_metadata={
-            "mapping_set_id": "https://carrot.ac.uk/registry/sets/7",
-            "mapping_set_version": "2026-11-04",
-            "mapping_set_title": "Scan report 7",
-            "license": "https://creativecommons.org/licenses/by/4.0/",
-        },
-    )
+    text = (FIXTURES / "carrot-export-term-parts.sssom.tsv").read_text()
     plan = plan_for(text)
     assert plan.ok, plan.issues.as_dicts()
     assert plan.issues.warnings == 0
@@ -261,34 +228,7 @@ def test_carrot_export_round_trips_with_term_parts():
 
 
 def test_carrot_export_vocabulary_mapping_round_trips_with_its_vocabulary():
-    rules = [
-        {
-            "sr_concept_id": 1,
-            "source_table": "deaths.csv",
-            "source_field": "DEATHCAUSE_DIAG_1_CD",
-            "term_mapping_value": "Z99.1",
-            "dest_field": "observation_concept_id",
-            "concept_id": 46273390,
-            "concept_name": "Dependence on renal dialysis",
-            "creation_type": "V",
-            "concept_domain": "Observation",
-            "concept_vocabulary": "SNOMED",
-            "vocabulary_version": "2026-02-01",
-            "source_vocabulary": "ICD10",
-            "source_vocabulary_version": "2021 Release",
-            "created_at": datetime(2026, 11, 3, tzinfo=UTC),
-        },
-    ]
-    text = write_sssom_tsv(
-        rules,
-        created=datetime(2026, 11, 4, tzinfo=UTC),
-        set_metadata={
-            "mapping_set_id": "https://carrot.ac.uk/registry/sets/7",
-            "mapping_set_version": "2026-11-04",
-            "mapping_set_title": "Scan report 7",
-            "license": "https://creativecommons.org/licenses/by/4.0/",
-        },
-    )
+    text = (FIXTURES / "carrot-export-vocabulary.sssom.tsv").read_text()
     plan = plan_for(text)
     assert plan.ok, plan.issues.as_dicts()
     assert plan.issues.warnings == 0

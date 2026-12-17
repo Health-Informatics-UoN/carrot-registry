@@ -46,7 +46,7 @@ from urllib.parse import unquote, urlsplit
 import jsonschema
 import yaml
 
-from importer.sssom import (
+from importer.prefixes import (
     OMOP_CONCEPT_IRI,
     OMOP_CONCEPT_PREFIX,
     ORCID_IRI,
@@ -103,7 +103,7 @@ REGISTRY_PREFIXES = {
     # used by the seeded predicate oboInOwl:hasDbXref
     "oboInOwl": "http://www.geneontology.org/formats/oboInOwl#",
     # the subjects of Carrot's vocabulary ("V") mappings, e.g. ICD10:Z99.1
-    **dict(VOCABULARY_PREFIXES.values()),
+    **VOCABULARY_PREFIXES,
 }
 
 NCNAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")

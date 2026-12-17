@@ -1,0 +1,15 @@
+#mapping_set_id: https://carrot.ac.uk/registry/sets/7
+#mapping_set_version: '2026-11-04'
+#mapping_set_title: Scan report 7
+#license: https://creativecommons.org/licenses/by/4.0/
+#curie_map:
+#  carrot: https://carrot.ac.uk/registry/terms/
+#  OMOP: https://athena.ohdsi.org/search-terms/terms/
+#  skos: http://www.w3.org/2004/02/skos/core#
+#  semapv: https://w3id.org/semapv/vocab/
+#  ICD10: https://icd.who.int/browse10/2019/en#/
+#mapping_tool: carrot-mapper
+#mapping_date: '2026-11-03'
+#publication_date: '2026-11-04'
+subject_id	subject_label	predicate_id	object_id	object_label	object_category	other	subject_source_version	object_source_version	mapping_justification	mapping_cardinality
+ICD10:Z99.1	Z99.1	skos:closeMatch	OMOP:46273390	Dependence on renal dialysis	Observation	vocab:SNOMED	2021 Release	2026-02-01	semapv:MappingChaining	1:1
