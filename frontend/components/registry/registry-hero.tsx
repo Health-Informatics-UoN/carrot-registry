@@ -22,7 +22,7 @@ export function RegistryHero({ compact }: RegistryHeroProps) {
     >
       <Link href="/registry">
         <h1
-          className={`text-4xl font-semibold tracking-tight ${compact ? "sm:text-4xl" : "sm:text-5xl"} text-carrot-brand ${forum.className}`}
+          className={`text-4xl font-semibold tracking-tight ${compact ? "sm:text-5xl" : "sm:text-6xl"} text-carrot-brand ${forum.className}`}
         >
           Carrot Registry
         </h1>

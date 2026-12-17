@@ -2,9 +2,7 @@
 
 import { History, LogOut, Menu, Settings } from "lucide-react";
 import Link from "next/link";
-
 import { federatedSignOut } from "@/components/auth/auth-buttons";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -16,15 +14,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IMPORTS_PATH } from "@/lib/registry/urls";
-
-function initialsOf(text: string) {
-  return text
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0].toUpperCase())
-    .join("");
-}
 
 export function UserMenu({
   name,
