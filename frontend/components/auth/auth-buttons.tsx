@@ -30,18 +30,16 @@ export function SignInButton({
  * Clears the next-auth session, then ends the Keycloak session too, so the
  * next "Sign in" asks for credentials again.
  */
+export async function federatedSignOut() {
+  const response = await fetch("/api/auth/federated-logout");
+  const { url } = await response.json().catch(() => ({ url: "/" }));
+  await signOut({ redirect: false });
+  window.location.href = url ?? "/";
+}
+
 export function SignOutButton() {
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      onClick={async () => {
-        const response = await fetch("/api/auth/federated-logout");
-        const { url } = await response.json().catch(() => ({ url: "/" }));
-        await signOut({ redirect: false });
-        window.location.href = url ?? "/";
-      }}
-    >
+    <Button size="sm" variant="ghost" onClick={federatedSignOut}>
       <LogOut className="size-4" /> Sign out
     </Button>
   );

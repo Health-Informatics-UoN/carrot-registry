@@ -17,6 +17,8 @@ const internalIssuer = (
 ).replace(/\/$/, "");
 
 export const keycloakEndSessionUrl = `${issuer}/protocol/openid-connect/logout`;
+/** Keycloak's account console, where users change their password and profile. */
+export const keycloakAccountUrl = `${issuer}/account`;
 const tokenUrl = `${internalIssuer}/protocol/openid-connect/token`;
 
 // Refresh a little before the access token expires, so a request made just
