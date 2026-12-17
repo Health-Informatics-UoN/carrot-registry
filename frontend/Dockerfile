@@ -1,5 +1,5 @@
-# ---- Builder
-FROM node:24-alpine AS builder
+# ---- Builder (amd64 only)
+FROM --platform=linux/amd64 node:24-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -10,7 +10,7 @@ ARG GIT_SHA=""
 ENV APP_VERSION=${APP_VERSION} GIT_SHA=${GIT_SHA} NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-# ---- Runtime: only the standalone server and static assets
+# ---- Runtime (multi-arch): only the standalone server and static assets
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
