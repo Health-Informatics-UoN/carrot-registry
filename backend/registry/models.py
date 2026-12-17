@@ -182,12 +182,23 @@ class ImportJob(models.Model):
         max_length=32, blank=True, default="", db_default=""
     )
     terms_accepted_at = models.DateTimeField(null=True, blank=True)
+    # The worker's queue fields (importer/worker.py). A PENDING job is claimed
+    # once available_at has passed: the API sets it when the job's file is
+    # stored, and the worker pushes it back to delay a retry. While RUNNING,
+    # the worker keeps renewing locked_until; a job whose lease expires (its
+    # worker died) goes back to PENDING. attempts counts the claims, and fences
+    # an earlier attempt's late writes. Database defaults, as the import tests
+    # insert jobs with raw SQL.
+    available_at = models.DateTimeField(null=True, blank=True)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0, db_default=0)
 
     class Meta:
         ordering = ["-created_at", "-id"]
         indexes = [
             models.Index(fields=["status", "-started_at"]),
             models.Index(fields=["submitted_by", "-created_at"]),
+            models.Index(fields=["status", "available_at"]),
         ]
 
     def __str__(self):

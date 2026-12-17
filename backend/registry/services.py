@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.db.models import F, QuerySet
+from django.db.models.functions import Now
 from django.utils import timezone
 from importer.queue import notify_worker
 from rest_framework import status
@@ -78,8 +79,9 @@ def import_file_key(job_id) -> str:
 
 def _store_and_start(job: ImportJob, data: bytes) -> None:
     """
-    Store a committed job's file and wake the worker. If the file can't be
-    stored, mark the job FAILED and raise WorkerUnavailable (503).
+    Store a committed job's file, make the job available to the worker and
+    wake it. If the file can't be stored, mark the job FAILED and raise
+    WorkerUnavailable (503).
 
     Run after commit, so no transaction is held open across the network, and
     so the worker never sees a job whose file isn't there yet.
@@ -92,6 +94,10 @@ def _store_and_start(job: ImportJob, data: bytes) -> None:
         logger.exception("Failed to store the SSSOM file of import job %s", job.id)
         fail_unstarted_job(job)
         raise WorkerUnavailable() from e
+    # Only now may the worker claim it: it never sees a job without its file.
+    ImportJob.objects.filter(pk=job.pk, status=ImportJobStatus.PENDING).update(
+        available_at=Now()
+    )
     notify_worker(job.id)
 
 

@@ -1,29 +1,25 @@
-"""SQL for the registry_import DAG. Table names are Django's defaults for app "registry"."""
+"""
+SQL for the import steps and the worker's queue. Table names are Django's
+defaults for app "registry".
+
+Every write to a claimed job names its attempt (ImportJob.attempts, counted
+by the claim): a job whose lease expired may have been claimed again, and the
+earlier attempt must not then change it.
+"""
 
 # --- ImportJob ---------------------------------------------------------------
 
 get_import_job_query = """
-    SELECT id::text, status, origin_id, file_key, submitted_by_id
+    SELECT id::text, status, origin_id, file_key, submitted_by_id, params, attempts
     FROM registry_importjob
     WHERE id = %(import_job_id)s
 """
 
+# The load's publisher, and whether this attempt still holds the job.
 get_import_job_submitter_query = """
-    SELECT submitted_by_id FROM registry_importjob WHERE id = %(import_job_id)s
-"""
-
-mark_import_job_running_query = """
-    UPDATE registry_importjob
-    SET status = 'RUNNING',
-        started_at = COALESCE(started_at, NOW()),
-        finished_at = NULL,
-        error_message = '',
-        dag_run_id = CASE WHEN dag_run_id = '' THEN %(dag_run_id)s ELSE dag_run_id END
+    SELECT submitted_by_id, status, attempts
+    FROM registry_importjob
     WHERE id = %(import_job_id)s
-"""
-
-set_import_job_file_key_query = """
-    UPDATE registry_importjob SET file_key = %(file_key)s WHERE id = %(import_job_id)s
 """
 
 set_import_job_issues_query = """
@@ -32,17 +28,17 @@ set_import_job_issues_query = """
     WHERE id = %(import_job_id)s
 """
 
-# Only the first failure is recorded (a task's callback, then the DAG's, both
-# fire), and a job that already succeeded is never marked failed. RETURNING
-# tells the caller whether this call did the update, so it notifies once.
+# Only the attempt running the job may fail it. RETURNING tells the caller
+# whether this call did the update, so it cleans up once.
 mark_import_job_failed_query = """
     UPDATE registry_importjob
     SET status = 'FAILED',
         error_message = %(error_message)s,
-        -- the load's stats describe a set the failure callback removes
+        -- the load's stats describe a set the failure removes
         stats = '{}'::jsonb,
+        locked_until = NULL,
         finished_at = NOW()
-    WHERE id = %(import_job_id)s AND status NOT IN ('FAILED', 'SUCCEEDED')
+    WHERE id = %(import_job_id)s AND status = 'RUNNING' AND attempts = %(attempt)s
     RETURNING id
 """
 
@@ -50,8 +46,10 @@ mark_import_job_succeeded_query = """
     UPDATE registry_importjob
     SET status = 'SUCCEEDED',
         error_message = '',
+        locked_until = NULL,
         finished_at = NOW()
-    WHERE id = %(import_job_id)s
+    WHERE id = %(import_job_id)s AND status = 'RUNNING' AND attempts = %(attempt)s
+    RETURNING id
 """
 
 # --- Vocabularies --------------------------------------------------------------
@@ -79,12 +77,6 @@ get_license_iris_query = """
     WHERE is_open AND NOT is_deprecated
 """
 
-# A scan report on this instance, by the UUID its sets' ids end with
-# (full_validate_and_load_checks.set_uri_uuid).
-get_scan_report_by_uuid_query = """
-    SELECT id FROM mapping_scanreport WHERE uuid = %(uuid)s
-"""
-
 # The existing set a request adds a version to (validate_params).
 get_series_set_uri_query = """
     SELECT set_uri FROM registry_mappingsetseries WHERE id = %(series_id)s
@@ -93,18 +85,19 @@ get_series_set_uri_query = """
 # A set by its set_uri, with its owner (see
 # full_validate_and_load_checks.set_owner_error).
 get_series_by_uri_query = """
-    SELECT id::text, source_scan_report_id, publisher_id
+    SELECT id::text, source_system, source_ref, publisher_id
     FROM registry_mappingsetseries
     WHERE set_uri = %(set_uri)s
 """
 
 # A new set, owned by the import that creates it. Run under lock_set_uri_query,
-# so the conflict can only come from a set created outside the DAG.
+# so the conflict can only come from a set created outside the import.
 insert_series_query = """
     INSERT INTO registry_mappingsetseries (
-        id, set_uri, publisher_id, source_scan_report_id, created_at
+        id, set_uri, publisher_id, source_system, source_ref, source_url, created_at
     ) VALUES (
-        %(id)s, %(set_uri)s, %(publisher_id)s, %(source_scan_report_id)s, NOW()
+        %(id)s, %(set_uri)s, %(publisher_id)s, %(source_system)s, %(source_ref)s,
+        %(source_url)s, NOW()
     )
     ON CONFLICT (set_uri) DO NOTHING
 """
@@ -138,7 +131,7 @@ delete_job_mapping_sets_query = """
     DELETE FROM registry_mappingset WHERE import_job_id = %(import_job_id)s
 """
 
-# The failure callback's version of delete_job_mapping_sets_query: also returns
+# The failure's version of delete_job_mapping_sets_query: also returns
 # each deleted set's series, which may be left with no versions.
 delete_failed_job_mapping_sets_query = """
     DELETE FROM registry_mappingset ms
@@ -161,14 +154,16 @@ delete_empty_series_query = """
 insert_mapping_set_query = """
     INSERT INTO registry_mappingset (
         id, series_id, set_version, title, description, license_id, origin_id,
-        status_id, import_job_id, publisher_id, source_scan_report_id, sssom_version,
+        status_id, import_job_id, publisher_id, source_system, source_ref,
+        source_url, sssom_version,
         creator_ids, publication_date, subject_source, subject_source_version,
         object_source, object_source_version, curie_map, extra_metadata,
         file_key, created_at, published_at
     ) VALUES (
         %(id)s, %(series_id)s, %(set_version)s, %(title)s, %(description)s,
         %(license_id)s, %(origin_id)s, 'DRAFT', %(import_job_id)s,
-        %(publisher_id)s, %(source_scan_report_id)s, %(sssom_version)s, %(creator_ids)s::jsonb,
+        %(publisher_id)s, %(source_system)s, %(source_ref)s, %(source_url)s,
+        %(sssom_version)s, %(creator_ids)s::jsonb,
         %(publication_date)s, %(subject_source)s, %(subject_source_version)s,
         %(object_source)s, %(object_source_version)s, %(curie_map)s::jsonb,
         %(extra_metadata)s::jsonb, %(file_key)s, NOW(), NULL

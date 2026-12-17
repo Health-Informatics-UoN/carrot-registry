@@ -1,90 +1,63 @@
 """
-Small helpers shared by the registry_import DAG's steps: constants, names of
-things in storage and the database, and reading the ImportJob and run settings.
+Small helpers shared by the import steps: constants, the permanent-failure
+exception, and reading the ImportJob and run settings.
 """
 
 from __future__ import annotations
 
-import json
-import logging
-import uuid
 from typing import Any
 
-from airflow.exceptions import AirflowFailException
+from importer import db
+from importer.steps import queries
 
-from libs.db import pg_hook
-from libs.registry_import import queries
-
-# Origins with their own source preparation (prepare_source.py). Their values
-# are the ids seeded in registry_origin, which validate_params checks against.
+# The ids seeded in registry_origin, which validate_params checks against.
 CARROT_DIRECT_PUBLISH = "CARROT_DIRECT_PUBLISH"
 SSSOM_UPLOAD = "SSSOM_UPLOAD"
 
-# Where notifications link to in the client app.
-MAPPING_SET_URL = "/registry/mapping-sets/{series_id}/versions/{mapping_set_id}"
-IMPORT_JOB_URL = "/registry/imports/{import_job_id}"
 
-
-def file_key_for(import_job_id: str) -> str:
-    """Blob name of a job's SSSOM file in REGISTRY_SSSOM_CONTAINER."""
-    return f"imports/{import_job_id}/original.sssom.tsv"
-
-
-def temp_rules_table_suffix(import_job_id: str) -> str:
+class ImportFailed(Exception):
     """
-    Suffix of a direct publish's temp rules table: one per job, so concurrent
-    publishes (or a rules export) of the same scan report don't share it.
-    Postgres truncates names at 63 characters, hence the short form.
+    The import can't succeed, and retrying won't change that (a bad file or
+    request). The message is written for the submitter: it becomes the job's
+    error_message. Any other exception is retried, and its text stays in the
+    log, as it may hold connection details or SQL.
     """
-    return f"registry_{uuid.UUID(import_job_id).hex[:12]}"
-
-
-def drop_temp_rules_table(scan_report_id: int, table_suffix: str) -> None:
-    try:
-        pg_hook.run(
-            "DROP TABLE IF EXISTS temp_rules_export_%(scan_report_id)s_%(suffix)s"
-            % {"scan_report_id": int(scan_report_id), "suffix": table_suffix}
-        )
-    except Exception as e:
-        logging.error(f"Could not drop temp rules table: {e}")
 
 
 def get_job(import_job_id: str) -> dict[str, Any]:
-    row = pg_hook.get_first(
+    row = db.get_first(
         queries.get_import_job_query, parameters={"import_job_id": import_job_id}
     )
     if not row:
-        raise AirflowFailException(f"ImportJob {import_job_id} does not exist")
-    return dict(zip(("id", "status", "origin", "file_key", "submitted_by_id"), row))
-
-
-def job_file_key(import_job_id: str) -> str:
-    """The job's SSSOM file in storage (ImportJob.file_key)."""
-    file_key = get_job(import_job_id)["file_key"]
-    if not file_key:
-        raise AirflowFailException(
-            f"ImportJob {import_job_id} has no file_key to import"
+        raise ImportFailed(f"ImportJob {import_job_id} does not exist")
+    return dict(
+        zip(
+            (
+                "id",
+                "status",
+                "origin",
+                "file_key",
+                "submitted_by_id",
+                "params",
+                "attempts",
+            ),
+            row,
         )
-    return file_key
+    )
 
 
 def parse_overrides(value: Any) -> dict[str, Any]:
-    """The run conf's overrides, as a dict (Airflow may pass it as JSON text)."""
-    if value in (None, "", "None"):
+    """The job's overrides, as a dict."""
+    if value in (None, ""):
         return {}
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except json.JSONDecodeError as e:
-            raise AirflowFailException(f"overrides is not valid JSON: {e}")
     if not isinstance(value, dict):
-        raise AirflowFailException("overrides must be an object")
+        raise ImportFailed("overrides must be an object")
     return value
 
 
 def get_license_iri(license_id: str) -> str | None:
     """The license_iri of a registry_license row, None if there is no such id."""
-    row = pg_hook.get_first(
+    row = db.get_first(
         queries.get_license_iri_query, parameters={"license_id": license_id}
     )
     return row[0] if row else None

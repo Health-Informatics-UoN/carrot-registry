@@ -43,22 +43,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-# Both ship with apache-airflow-core, so the Airflow image already has them.
 import jsonschema
 import yaml
 
-from libs.registry_import.full_validate_and_load_parse import (
-    ERROR,
-    WARNING,
-    Issue,
-    ParsedSSSOM,
-)
-from libs.registry_import.set_versions import (
-    FORMAT_HINT,
-    set_version_error,
-    version_key,
-)
-from libs.rules_export.sssom import (
+from importer.sssom import (
     OMOP_CONCEPT_IRI,
     OMOP_CONCEPT_PREFIX,
     ORCID_IRI,
@@ -66,6 +54,17 @@ from libs.rules_export.sssom import (
     SUBJECT_IRI,
     SUBJECT_PREFIX,
     VOCABULARY_PREFIXES,
+)
+from importer.steps.full_validate_and_load_parse import (
+    ERROR,
+    WARNING,
+    Issue,
+    ParsedSSSOM,
+)
+from importer.steps.set_versions import (
+    FORMAT_HINT,
+    set_version_error,
+    version_key,
 )
 
 SPEC_DIR = Path(__file__).resolve().parent.parent / "sssom_spec"
@@ -1057,7 +1056,8 @@ def check_set_version_is_newer(plan: ImportPlan, existing_versions: list[str]) -
 class SetOwner:
     """Who owns a set: its registry_mappingsetseries row (looked up by the caller)."""
 
-    source_scan_report_id: int | None
+    source_system: str
+    source_ref: str
     publisher_id: int | None
 
 
@@ -1065,25 +1065,29 @@ def set_owner_error(
     owner: SetOwner | None,
     *,
     origin: str,
-    scan_report_id: int | None,
-    user_id: int | None,
+    source_system: str = "",
+    source_ref: str = "",
+    publisher_id: int | None,
 ) -> str | None:
     """
     Why this import may not add a version to its set_uri, or None if it may.
 
-    The set's owner decides: a set created by a scan report's publish may only
-    get versions from the same scan report (whose permissions the API checks),
-    and an uploaded set only from the same user.
+    The set's owner decides: a set another system published (a direct publish,
+    e.g. a Mapper scan report) may only get versions from the same record of
+    the same system, whoever its user is (the system checks its own
+    permissions), and an uploaded set only from the same publisher.
     """
     if owner is None:
         return None
     if origin == CARROT_DIRECT_PUBLISH:
-        if owner.source_scan_report_id is not None and (
-            owner.source_scan_report_id == scan_report_id
+        if (
+            owner.source_system
+            and owner.source_system == source_system
+            and owner.source_ref == source_ref
         ):
             return None
-        return "it was not published from this scan report"
-    if owner.publisher_id is not None and owner.publisher_id == user_id:
+        return "it was not published from this record"
+    if owner.publisher_id is not None and owner.publisher_id == publisher_id:
         return None
     return "it was published by another user"
 
@@ -1118,9 +1122,8 @@ def series_id_for(set_uri: str) -> str:
 
 def set_uri_uuid(set_uri: str) -> str | None:
     """
-    The UUID a set_uri ends with, if any. Carrot gives a scan report's sets the
-    id {namespace}{ScanReport.uuid} (the API's scan_report_set_uri), the same
-    namespace on every Carrot instance, so the UUID is what tells them apart.
+    The UUID a set_uri ends with, if any. Mapper gives a scan report's sets the
+    id {namespace}{ScanReport.uuid} (the API's source_set_uri).
     """
     last = set_uri.rstrip("/").rsplit("/", 1)[-1]
     try:
@@ -1129,25 +1132,25 @@ def set_uri_uuid(set_uri: str) -> str | None:
         return None
 
 
-def check_set_uri_not_reserved(
-    plan: ImportPlan, origin: str, local_scan_report_id: int | None
-) -> None:
+def check_set_uri_not_reserved(plan: ImportPlan, origin: str) -> None:
     """
-    An error if an upload uses the set id of a scan report on this instance
-    (``local_scan_report_id``, looked up by the caller from set_uri_uuid).
+    An error if an upload uses a Carrot set id ({CARROT_MAPPING_SET_NAMESPACE}...).
 
-    Those sets come in by direct publish, which checks the scan report's
-    permissions; an upload of one (say from its SSSOM export) would own the set
-    and block the scan report's own publishes. Sets of scan reports on other
-    Carrot instances (a TRE's export) may still be uploaded.
+    Those are reserved for sets Mapper publishes through its service account
+    (a direct publish), which the API only accepts from such a client; an
+    upload of one (say from its SSSOM export) would own the set and block the
+    scan report's own publishes. The API's registry.validation
+    check_set_identity refuses them too.
     """
-    if origin == CARROT_DIRECT_PUBLISH or local_scan_report_id is None:
+    if origin == CARROT_DIRECT_PUBLISH:
+        return
+    if not plan.mapping_set.set_uri.startswith(CARROT_MAPPING_SET_NAMESPACE):
         return
     plan.issues.error(
         "set_uri_reserved",
-        f"Mapping set {plan.mapping_set.set_uri} belongs to a scan report on "
-        "this Carrot instance; publish it from the scan report instead of "
-        "uploading it",
+        f"Mapping set ids starting {CARROT_MAPPING_SET_NAMESPACE} are reserved "
+        "for mapping sets published from Carrot Mapper; publish it from its scan "
+        "report instead, or use another mapping_set_id",
         column="mapping_set_id",
     )
 

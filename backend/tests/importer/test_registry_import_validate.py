@@ -1,5 +1,5 @@
 """
-Parsing and full validation of SSSOM files for the registry (libs/registry_import).
+Parsing and full validation of SSSOM files for the registry (importer/steps).
 Pure functions: no database or storage.
 """
 
@@ -11,7 +11,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
-from libs.registry_import.full_validate_and_load_checks import (
+from importer.sssom import write_sssom_tsv
+from importer.steps.full_validate_and_load_checks import (
     CARROT_MAPPING_SET_NAMESPACE,
     DRAFT,
     PUBLISHED,
@@ -29,10 +30,9 @@ from libs.registry_import.full_validate_and_load_checks import (
     set_owner_error,
     set_uri_uuid,
 )
-from libs.registry_import.full_validate_and_load_parse import decode, parse_sssom
-from libs.rules_export.sssom import write_sssom_tsv
+from importer.steps.full_validate_and_load_parse import decode, parse_sssom
 
-SPEC_DIR = Path(__file__).parent.parent / "dags" / "libs" / "sssom_spec"
+SPEC_DIR = Path(__file__).parents[2] / "importer" / "sssom_spec"
 
 VOCAB = Vocabulary(
     predicates={
@@ -733,21 +733,50 @@ def test_two_names_for_a_new_namespace_become_one():
     assert "duplicate_mapping" in codes(plan, "error")
 
 
+MAPPER = "mapper-test"
+
+
 @pytest.mark.parametrize(
-    "owner, origin, scan_report_id, user_id, allowed",
+    "owner, origin, source, publisher_id, allowed",
     [
-        (None, "SSSOM_UPLOAD", None, 1, True),
-        (SetOwner(None, 1), "SSSOM_UPLOAD", None, 1, True),
-        (SetOwner(None, 1), "SSSOM_UPLOAD", None, 2, False),
-        (SetOwner(None, None), "SSSOM_UPLOAD", None, None, False),
-        (SetOwner(7, 1), "CARROT_DIRECT_PUBLISH", 7, 2, True),
-        (SetOwner(7, 1), "CARROT_DIRECT_PUBLISH", 8, 1, False),
-        (SetOwner(None, 1), "CARROT_DIRECT_PUBLISH", 7, 1, False),
+        (None, "SSSOM_UPLOAD", ("", ""), 1, True),
+        (SetOwner("", "", 1), "SSSOM_UPLOAD", ("", ""), 1, True),
+        (SetOwner("", "", 1), "SSSOM_UPLOAD", ("", ""), 2, False),
+        (SetOwner("", "", None), "SSSOM_UPLOAD", ("", ""), None, False),
+        # a direct publish: the same record of the same system, any user
+        (
+            SetOwner(MAPPER, "sr-1", 1),
+            "CARROT_DIRECT_PUBLISH",
+            (MAPPER, "sr-1"),
+            2,
+            True,
+        ),
+        (
+            SetOwner(MAPPER, "sr-1", 1),
+            "CARROT_DIRECT_PUBLISH",
+            (MAPPER, "sr-2"),
+            1,
+            False,
+        ),
+        (
+            SetOwner(MAPPER, "sr-1", 1),
+            "CARROT_DIRECT_PUBLISH",
+            ("mapper-other", "sr-1"),
+            1,
+            False,
+        ),
+        # an uploaded set can't get a direct publish's version, nor the reverse
+        (SetOwner("", "", 1), "CARROT_DIRECT_PUBLISH", ("", ""), 1, False),
+        (SetOwner(MAPPER, "sr-1", 1), "SSSOM_UPLOAD", ("", ""), 2, False),
     ],
 )
-def test_set_owner_error(owner, origin, scan_report_id, user_id, allowed):
+def test_set_owner_error(owner, origin, source, publisher_id, allowed):
     error = set_owner_error(
-        owner, origin=origin, scan_report_id=scan_report_id, user_id=user_id
+        owner,
+        origin=origin,
+        source_system=source[0],
+        source_ref=source[1],
+        publisher_id=publisher_id,
     )
     assert (error is None) == allowed
 
@@ -778,20 +807,19 @@ def test_set_uri_uuid(set_uri, expected):
 
 
 @pytest.mark.parametrize(
-    "origin, local_scan_report_id, allowed",
+    "set_uri, origin, allowed",
     [
-        # a scan report on this instance: direct publish only
-        ("SSSOM_UPLOAD", 7, False),
-        ("CARROT_DIRECT_PUBLISH", 7, True),
-        # another instance's scan report (a TRE's export), or not Carrot's
-        ("SSSOM_UPLOAD", None, True),
+        # Carrot set ids: direct publish (from Mapper) only
+        (f"{CARROT_MAPPING_SET_NAMESPACE}{SR_UUID}", "SSSOM_UPLOAD", False),
+        (f"{CARROT_MAPPING_SET_NAMESPACE}{SR_UUID}", "CARROT_DIRECT_PUBLISH", True),
+        ("https://example.org/sets/hp-mp", "SSSOM_UPLOAD", True),
     ],
 )
-def test_local_scan_report_sets_are_reserved_for_direct_publish(
-    origin, local_scan_report_id, allowed
-):
-    plan = plan_for(HEADER + COLUMNS + ROW)
-    check_set_uri_not_reserved(plan, origin, local_scan_report_id)
+def test_carrot_set_ids_are_reserved_for_direct_publish(set_uri, origin, allowed):
+    text = HEADER.replace("https://example.org/sets/hp-mp", set_uri)
+    plan = plan_for(text + COLUMNS + ROW)
+    assert plan.ok
+    check_set_uri_not_reserved(plan, origin)
     assert plan.ok == allowed
     if not allowed:
         assert codes(plan, "error") == ["set_uri_reserved"]

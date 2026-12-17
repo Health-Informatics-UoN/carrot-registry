@@ -127,11 +127,33 @@ REGISTRY_UPLOAD_MAX_BYTES = int(
 REGISTRY_INTEGRATION_UPLOAD_MAX_BYTES = int(
     os.getenv("REGISTRY_INTEGRATION_UPLOAD_MAX_BYTES", str(200 * 1024 * 1024))
 )
-# A PENDING import older than this no longer blocks its set version, so a job
-# the worker never picks up can't hold the version forever.
+# A PENDING import whose file was never stored (so the worker can't run it)
+# no longer blocks its set version after this; the worker then marks it FAILED.
 REGISTRY_IMPORT_STALE_PENDING_SECONDS = int(
     os.getenv("REGISTRY_IMPORT_STALE_PENDING_SECONDS", str(60 * 60))
 )
+
+# ---- Import worker (manage.py run_import_worker, importer/worker.py)
+# Imports one worker runs at once, each in its own process.
+REGISTRY_IMPORT_MAX_ACTIVE_RUNS = int(os.getenv("REGISTRY_IMPORT_MAX_ACTIVE_RUNS", "2"))
+# Validation issues kept on a job; a file with more stops being checked.
+REGISTRY_IMPORT_MAX_ISSUES = int(os.getenv("REGISTRY_IMPORT_MAX_ISSUES", "1000"))
+# Times a job is claimed before an unexpected error fails it for good. A bad
+# file fails at once, without retrying.
+REGISTRY_IMPORT_MAX_ATTEMPTS = int(os.getenv("REGISTRY_IMPORT_MAX_ATTEMPTS", "4"))
+# Wait before a retry.
+REGISTRY_IMPORT_RETRY_DELAY_SECONDS = int(
+    os.getenv("REGISTRY_IMPORT_RETRY_DELAY_SECONDS", "60")
+)
+# A running job's lease. The worker renews it every third of this; a job whose
+# lease runs out (its worker died) is retried.
+REGISTRY_IMPORT_LEASE_SECONDS = int(os.getenv("REGISTRY_IMPORT_LEASE_SECONDS", "300"))
+# An import still running after this is stopped and fails, without retrying.
+REGISTRY_IMPORT_TIMEOUT_SECONDS = int(
+    os.getenv("REGISTRY_IMPORT_TIMEOUT_SECONDS", str(60 * 60))
+)
+# How often the worker looks for jobs when it hasn't been notified of one.
+REGISTRY_IMPORT_POLL_SECONDS = int(os.getenv("REGISTRY_IMPORT_POLL_SECONDS", "30"))
 # pg_trgm word-similarity cut-off for fuzzy search (registry/search.py).
 REGISTRY_TRIGRAM_THRESHOLD = float(os.getenv("REGISTRY_TRIGRAM_THRESHOLD", "0.5"))
 
@@ -146,4 +168,6 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": os.getenv("LOG_LEVEL", "INFO")},
+    # The Azure SDK logs every storage request with its headers at INFO.
+    "loggers": {"azure": {"level": "WARNING"}},
 }

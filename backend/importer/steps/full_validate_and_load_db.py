@@ -16,8 +16,8 @@ ONE transaction, so a failed run never leaves a half-imported set behind:
 Steps 3 and 5 repeat checks made during validation: another import may have
 committed in between.
 
-load_plan takes a DB-API connection rather than the Airflow hook, so tests can
-run it against any database with the registry schema.
+load_plan takes a psycopg connection, so tests can run it against any
+database with the registry schema.
 """
 
 from __future__ import annotations
@@ -25,17 +25,18 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
-from libs.registry_import import queries
-from libs.registry_import.full_validate_and_load_checks import (
+from importer.steps import queries
+from importer.steps.full_validate_and_load_checks import (
     STAGING_COLUMNS,
     ImportPlan,
     SetOwner,
     series_id_for,
     set_owner_error,
 )
-from libs.registry_import.set_versions import set_version_error
+from importer.steps.set_versions import set_version_error
 
 
 class LoadError(Exception):
@@ -49,13 +50,25 @@ def load_plan(
     import_job_id: str,
     origin: str,
     file_key: str,
-    scan_report_id: int | None = None,
+    source: Mapping[str, str] | None = None,
+    attempt: int | None = None,
 ) -> dict[str, Any]:
     """
     Load ``plan`` and commit. Returns the stats also stored on the ImportJob.
     Rolls back and re-raises on any error. The set's publisher is the job's
-    submitted_by.
+    submitted_by; ``source`` ({system, ref, url}) is the record a direct
+    publish came from, kept on the set and the version.
+
+    With ``attempt``, refuses to load unless that attempt still holds the
+    job: if its lease expired and the job was claimed again, the newer attempt
+    loads it.
     """
+    source = source or {}
+    source_columns = {
+        "source_system": source.get("system") or "",
+        "source_ref": source.get("ref") or "",
+        "source_url": source.get("url") or "",
+    }
     if not plan.ok:
         raise LoadError(f"Refusing to load an invalid file: {plan.summary()}")
     if not plan.rows:
@@ -73,7 +86,11 @@ def load_plan(
             submitter = cursor.fetchone()
             if submitter is None:
                 raise LoadError(f"ImportJob {import_job_id} does not exist")
-            publisher_id = submitter[0]
+            publisher_id, status, attempts = submitter
+            if attempt is not None and (status != "RUNNING" or attempts != attempt):
+                raise LoadError(
+                    f"ImportJob {import_job_id} is no longer held by attempt {attempt}"
+                )
             cursor.execute(
                 queries.delete_job_mappings_query, {"import_job_id": import_job_id}
             )
@@ -95,7 +112,7 @@ def load_plan(
                 cursor,
                 record.set_uri,
                 origin=origin,
-                scan_report_id=scan_report_id,
+                source=source_columns,
                 publisher_id=publisher_id,
             )
 
@@ -111,7 +128,7 @@ def load_plan(
                     "origin_id": origin,
                     "import_job_id": import_job_id,
                     "publisher_id": publisher_id,
-                    "source_scan_report_id": scan_report_id,
+                    **source_columns,
                     "sssom_version": record.sssom_version,
                     "creator_ids": json.dumps(record.creator_ids),
                     "publication_date": record.publication_date,
@@ -177,7 +194,7 @@ def _owned_series(
     set_uri: str,
     *,
     origin: str,
-    scan_report_id: int | None,
+    source: dict[str, str],
     publisher_id: int | None,
 ) -> str:
     """
@@ -194,7 +211,7 @@ def _owned_series(
                 "id": series_id_for(set_uri),
                 "set_uri": set_uri,
                 "publisher_id": publisher_id,
-                "source_scan_report_id": scan_report_id,
+                **source,
             },
         )
         cursor.execute(queries.get_series_by_uri_query, {"set_uri": set_uri})
@@ -203,8 +220,9 @@ def _owned_series(
     owner_error = set_owner_error(
         SetOwner(*owner),
         origin=origin,
-        scan_report_id=scan_report_id,
-        user_id=publisher_id,
+        source_system=source["source_system"],
+        source_ref=source["source_ref"],
+        publisher_id=publisher_id,
     )
     if owner_error:
         raise LoadError(f"Mapping set {set_uri} already exists and {owner_error}")
