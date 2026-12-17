@@ -7,9 +7,7 @@ export function SiteFooter() {
   return (
     <footer className="border-t">
       <div className="mx-auto flex w-full max-w-[1800px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-muted-foreground md:px-8">
-        <span>
-          Carrot Mapping Registry · University of Nottingham
-        </span>
+        <span>Carrot Registry · University of Nottingham</span>
         <span className="flex gap-4">
           <Link href={REGISTRY_TERMS_PATH} className="hover:text-foreground">
             Registry Terms

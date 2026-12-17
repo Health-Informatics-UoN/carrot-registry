@@ -18,7 +18,7 @@ async function Account() {
         href={IMPORTS_PATH}
         className="text-sm text-muted-foreground hover:text-foreground"
       >
-        My imports
+        Import history
       </Link>
       <span
         className="hidden max-w-48 truncate text-sm font-medium sm:inline"

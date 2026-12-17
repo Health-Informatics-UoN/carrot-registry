@@ -94,8 +94,8 @@ export function SssomUploadDialog({ setUri, latestVersion }: Props) {
               </>
             ) : (
               <>
-                Upload an SSSOM file to the Carrot Mapping Registry. Its title,
-                version and licence are read from the file.{" "}
+                Upload an SSSOM file to the Carrot Registry. Its title, version
+                and licence are read from the file.{" "}
                 <span className="font-bold">
                   It is published as a new mapping set.
                 </span>

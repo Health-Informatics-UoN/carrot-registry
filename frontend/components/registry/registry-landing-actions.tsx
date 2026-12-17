@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { History, Layers, Route } from "lucide-react";
+import { Layers, Route } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { IMPORTS_PATH } from "@/lib/registry/urls";
 import { SssomUploadDialog } from "./upload/sssom-upload-dialog";
 
 export function RegistryLandingActions({ canUpload }: { canUpload: boolean }) {
@@ -17,16 +16,7 @@ export function RegistryLandingActions({ canUpload }: { canUpload: boolean }) {
           <Layers className="size-4" /> All mapping sets
         </Button>
       </Link>
-      {canUpload && (
-        <>
-          <SssomUploadDialog />
-          <Link href={IMPORTS_PATH}>
-            <Button size="lg" variant="ghost">
-              <History className="size-4" /> My imports
-            </Button>
-          </Link>
-        </>
-      )}
+      {canUpload && <SssomUploadDialog />}
     </div>
   );
 }
