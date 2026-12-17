@@ -50,6 +50,14 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "config.urls"
+
+# Only drf-spectacular's Swagger UI page (api/v2/docs/) renders a template.
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "APP_DIRS": True,
+    }
+]
 WSGI_APPLICATION = "config.wsgi.application"
 
 DATABASES = {
@@ -111,6 +119,7 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "Carrot Registry API",
     "VERSION": APP_VERSION,
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
+    "SWAGGER_UI_SETTINGS": {"persistAuthorization": True},
     "ENUM_NAME_OVERRIDES": {
         "RegistryImportJobStatusEnum": "registry.models.ImportJobStatus",
         "RegistryUploadStatusEnum": "registry.serializers.UPLOAD_STATUS_CHOICES",
