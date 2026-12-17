@@ -7,9 +7,9 @@ import KeycloakProvider from "next-auth/providers/keycloak";
  *
  * KEYCLOAK_ISSUER is the realm's public URL: the browser is sent there to log
  * in, and it is the `iss` of every token. KEYCLOAK_INTERNAL_ISSUER, when set,
- * is the same realm as this server reaches it (docker compose: the keycloak
- * service), for discovery and the token endpoint. In Azure both are the same
- * public URL, so leave KEYCLOAK_INTERNAL_ISSUER unset there.
+ * is the same realm as this server reaches it (e.g. from inside a container
+ * network), for discovery and the token endpoint. In Azure and locally both
+ * are the same public URL, so leave KEYCLOAK_INTERNAL_ISSUER unset there.
  */
 const issuer = (process.env.KEYCLOAK_ISSUER ?? "").replace(/\/$/, "");
 const internalIssuer = (

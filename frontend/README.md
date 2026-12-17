@@ -21,23 +21,22 @@ Mapper's `app/(public)/registry` pages.
 
 Read at request time, so one image serves uat and prod.
 
-| Setting                    | Example                                         |
-| -------------------------- | ----------------------------------------------- |
-| `BACKEND_URL`              | `https://carrot-registry-uat-api.azurewebsites.net` |
-| `KEYCLOAK_ISSUER`          | `https://auth.example.org/realms/CARROT-REGISTRY` |
-| `KEYCLOAK_INTERNAL_ISSUER` | Local only: `http://keycloak:8080/realms/CARROT-REGISTRY` |
-| `KEYCLOAK_CLIENT_ID`       | `cr-web`                                        |
-| `KEYCLOAK_CLIENT_SECRET`   | Key Vault reference                             |
-| `NEXTAUTH_URL`             | The app's public URL                            |
-| `NEXTAUTH_SECRET`          | Key Vault reference                             |
-| `ENABLE_SSSOM_UPLOADS`     | Optional; `false` hides uploads                 |
+| Setting                  | Example                                             |
+| ------------------------ | --------------------------------------------------- |
+| `BACKEND_URL`            | `https://carrot-registry-uat-api.azurewebsites.net` |
+| `KEYCLOAK_ISSUER`        | `https://auth.example.org/realms/CARROT-REGISTRY`   |
+| `KEYCLOAK_CLIENT_ID`     | `cr-web`                                            |
+| `KEYCLOAK_CLIENT_SECRET` | Key Vault reference                                 |
+| `NEXTAUTH_URL`           | The app's public URL                                |
+| `NEXTAUTH_SECRET`        | Key Vault reference                                 |
+| `ENABLE_SSSOM_UPLOADS`   | Optional; `false` hides uploads                     |
 
 `REGISTRY_CONTACT_EMAIL` is read when the image is built (the terms page is
 prerendered).
 
 ## Develop
 
-See the repo's README, "Frontend without Docker". Checks CI runs:
+See the repo's README, "Run locally". Checks CI runs:
 
 ```bash
 npm run lint
