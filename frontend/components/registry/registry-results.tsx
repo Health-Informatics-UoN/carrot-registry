@@ -65,7 +65,7 @@ export function RegistryResults({
     <section
       className={`mx-auto w-full max-w-7xl pb-6 ${!isMappings ? "space-y-4" : ""}`}
     >
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
         <div className="flex items-end justify-between w-full">
           <div>
             <h2 className="text-2xl font-semibold">
@@ -166,8 +166,8 @@ export function RegistryResults({
           <h3 className="font-semibold">You have no mapping sets yet</h3>
           <p className="mt-2 text-sm text-muted-foreground">
             Upload an SSSOM file from the Registry&apos;s home page to add a
-            mapping set. Sets you published from Carrot Mapper are listed
-            under your name there.
+            mapping set. Sets you published from Carrot Mapper are listed under
+            your name there.
           </p>
           <Button
             className="mt-4"
