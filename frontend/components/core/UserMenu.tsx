@@ -35,7 +35,7 @@ export function UserMenu({
           className="rounded-full p-1"
           aria-label="Account menu"
         >
-          Hi, {displayName}
+          {displayName}
           <Menu className="size-4" />
         </Button>
       </DropdownMenuTrigger>

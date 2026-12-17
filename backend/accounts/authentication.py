@@ -43,11 +43,8 @@ def _jwks_client(url: str) -> jwt.PyJWKClient:
 
 
 def jwks_url() -> str:
-    """KEYCLOAK_JWKS_URL, else the issuer's own key set."""
-    return (
-        settings.KEYCLOAK_JWKS_URL
-        or f"{settings.KEYCLOAK_ISSUER}/protocol/openid-connect/certs"
-    )
+    """The issuer's key set."""
+    return f"{settings.KEYCLOAK_ISSUER}/protocol/openid-connect/certs"
 
 
 def jwks_client() -> jwt.PyJWKClient:

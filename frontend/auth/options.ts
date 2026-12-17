@@ -6,20 +6,15 @@ import KeycloakProvider from "next-auth/providers/keycloak";
  * Login with Keycloak (realm CARROT-REGISTRY, client cr-web).
  *
  * KEYCLOAK_ISSUER is the realm's public URL: the browser is sent there to log
- * in, and it is the `iss` of every token. KEYCLOAK_INTERNAL_ISSUER, when set,
- * is the same realm as this server reaches it (e.g. from inside a container
- * network), for discovery and the token endpoint. In Azure and locally both
- * are the same public URL, so leave KEYCLOAK_INTERNAL_ISSUER unset there.
+ * in, this server uses it for discovery and the token endpoint, and it is the
+ * `iss` of every token.
  */
 const issuer = (process.env.KEYCLOAK_ISSUER ?? "").replace(/\/$/, "");
-const internalIssuer = (
-  process.env.KEYCLOAK_INTERNAL_ISSUER || issuer
-).replace(/\/$/, "");
 
 export const keycloakEndSessionUrl = `${issuer}/protocol/openid-connect/logout`;
 /** Keycloak's account console, where users change their password and profile. */
 export const keycloakAccountUrl = `${issuer}/account`;
-const tokenUrl = `${internalIssuer}/protocol/openid-connect/token`;
+const tokenUrl = `${issuer}/protocol/openid-connect/token`;
 
 // Refresh a little before the access token expires, so a request made just
 // before expiry doesn't reach the API with a dead token.
@@ -71,7 +66,6 @@ export const options: NextAuthOptions = {
       clientId: process.env.KEYCLOAK_CLIENT_ID ?? "cr-web",
       clientSecret: process.env.KEYCLOAK_CLIENT_SECRET ?? "",
       issuer,
-      wellKnown: `${internalIssuer}/.well-known/openid-configuration`,
     }),
   ],
   callbacks: {

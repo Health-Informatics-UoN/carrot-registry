@@ -93,10 +93,6 @@ REGISTRY_SSSOM_CONTAINER = os.getenv("REGISTRY_SSSOM_CONTAINER", "registry-sssom
 # https://auth.example.org/realms/CARROT-REGISTRY
 # See accounts/authentication.py for how tokens are checked.
 KEYCLOAK_ISSUER = os.getenv("KEYCLOAK_ISSUER", "").rstrip("/")
-# Where to fetch the realm's signing keys. Defaults to the issuer's; set it
-# only when this server reaches Keycloak at another URL than the public one
-# in tokens' `iss` (docker compose: http://keycloak:8080/realms/...).
-KEYCLOAK_JWKS_URL = os.getenv("KEYCLOAK_JWKS_URL", "")
 KEYCLOAK_AUDIENCE = os.getenv("KEYCLOAK_AUDIENCE", "cr-api")
 # Clients whose tokens are people logged in to CR.
 KEYCLOAK_WEB_CLIENTS = env_list("KEYCLOAK_WEB_CLIENTS", "cr-web")
