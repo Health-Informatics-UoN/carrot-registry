@@ -33,6 +33,7 @@ az deployment group create  -g <rg> -f infra/main.bicep -p infra/params/uat.bice
 6. **App settings** (`az webapp config appsettings set`):
    - **api and worker:** `WEBSITES_PORT=8000`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `SECRET_KEY`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `STORAGE_TYPE=azure` + storage settings, `REGISTRY_SSSOM_CONTAINER`, `KEYCLOAK_ISSUER`, `KEYCLOAK_AUDIENCE=cr-api`
    - **worker also:** `REGISTRY_IMPORT_MAX_ACTIVE_RUNS`
+   - **api, optional (defaults in `backend/config/settings.py`):** `KEYCLOAK_WEB_CLIENTS` (`cr-web`), `KEYCLOAK_SERVICE_CLIENT_PREFIX` (`mapper-`), `KEYCLOAK_PUBLISH_ROLE` (`publish-on-behalf`), `KEYCLOAK_ADMIN_ROLE` (`cr-admin`), `REGISTRY_UPLOAD_MAX_BYTES` (30 MB), `REGISTRY_INTEGRATION_UPLOAD_MAX_BYTES` (200 MB), `REGISTRY_IMPORT_STALE_PENDING_SECONDS` (3600), `REGISTRY_TRIGRAM_THRESHOLD` (0.5)
    - **web:** `WEBSITES_PORT=3000`, `BACKEND_URL=https://<api-host>`, `NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID=cr-web`, `KEYCLOAK_CLIENT_SECRET`
    - **optional:** `APPLICATIONINSIGHTS_CONNECTION_STRING`
 7. **Custom domains and certificates.** Proposed names: `registry.carrot.ac.uk` → web, `api.registry.carrot.ac.uk` → api (production), `uat.registry.carrot.ac.uk` → web, `uat.api.registry.carrot.ac.uk` → api (uat). For each: add a CNAME and an `asuid` TXT record, then add an App Service managed certificate and bind it in the portal or CLI. This stays out of Bicep, because a hostname binding in Bicep would reset the SSL binding on every deploy.
