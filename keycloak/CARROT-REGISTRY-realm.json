@@ -15,7 +15,15 @@
         "name": "cr-admin",
         "description": "Carrot Registry administrator"
       }
-    ]
+    ],
+    "client": {
+      "cr-api": [
+        {
+          "name": "publish-on-behalf",
+          "description": "Publish to CR for the users of another system (Mapper service accounts)."
+        }
+      ]
+    }
   },
   "clients": [
     {
@@ -44,8 +52,12 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["${CR_WEB_URL}/api/auth/callback/keycloak"],
-      "webOrigins": ["${CR_WEB_URL}"],
+      "redirectUris": [
+        "${CR_WEB_URL}/api/auth/callback/keycloak"
+      ],
+      "webOrigins": [
+        "${CR_WEB_URL}"
+      ],
       "attributes": {
         "post.logout.redirect.uris": "${CR_WEB_URL}/*",
         "pkce.code.challenge.method": "S256"
@@ -63,6 +75,45 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "mapper-local",
+      "name": "Mapper (local)",
+      "description": "Service account of a local Carrot Mapper, which publishes scan reports for its users. One mapper-<instance> client per Mapper deployment.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${MAPPER_LOCAL_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "cr-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "cr-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-mapper-local",
+      "enabled": true,
+      "serviceAccountClientId": "mapper-local",
+      "clientRoles": {
+        "cr-api": [
+          "publish-on-behalf"
+        ]
+      }
     }
   ]
 }
