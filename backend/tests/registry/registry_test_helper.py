@@ -1,5 +1,6 @@
 import uuid
 
+from accounts.models import Account, Publisher
 from registry.models import CARROT_MAPPING_SET_NAMESPACE
 
 
@@ -15,3 +16,19 @@ def series_id_for(set_uri: str) -> uuid.UUID:
         except ValueError:
             pass
     return uuid.uuid4()
+
+
+def make_account(username: str, admin: bool = False, **fields) -> Account:
+    """
+    A person logged in to CR, with their Publisher, as accounts.authentication
+    creates them on their first request. ``account.publisher`` is what sets,
+    versions and imports record.
+    """
+    account = Account.objects.create(
+        sub=f"sub-{username}",
+        username=username,
+        is_registry_admin=admin,
+        **fields,
+    )
+    Publisher.for_account(account)
+    return account

@@ -1,6 +1,5 @@
 from datetime import timedelta
 
-from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 from registry.models import (
@@ -13,18 +12,19 @@ from registry.models import (
 )
 from rest_framework.test import APIClient
 
+from tests.registry.registry_test_helper import make_account
+
 BASE = "/api/v2/registry/mapping-sets/"
 
 
 class LifecycleTestBase(TestCase):
     def setUp(self):
-        User = get_user_model()
-        self.owner = User.objects.create(username="owner")
-        self.other = User.objects.create(username="other")
-        self.admin = User.objects.create(username="admin", is_staff=True)
+        self.owner = make_account("owner")
+        self.other = make_account("other")
+        self.admin = make_account("admin", admin=True)
         self.client = APIClient()
         self.series = MappingSetSeries.objects.create(
-            set_uri="https://x/set", publisher=self.owner
+            set_uri="https://x/set", publisher=self.owner.publisher
         )
         self.versions = 0
 
@@ -42,7 +42,7 @@ class LifecycleTestBase(TestCase):
             self.versions += 1
             version = f"0.{self.versions}.0"
         job = ImportJob.objects.create(
-            submitted_by=publisher,
+            submitted_by=publisher.publisher,
             origin_id=Origin.SSSOM_UPLOAD,
             status=job_status,
         )
@@ -53,7 +53,7 @@ class LifecycleTestBase(TestCase):
             origin_id=Origin.SSSOM_UPLOAD,
             status_id=status,
             import_job=job,
-            publisher=publisher,
+            publisher=publisher.publisher,
             **kwargs,
         )
 
@@ -137,7 +137,7 @@ class TestWithdraw(LifecycleTestBase):
         self.assertEqual(r.data["withdrawal_reason"], "Wrong concepts")
         self.assertIsNotNone(r.data["withdrawn_at"])
         mapping_set.refresh_from_db()
-        self.assertEqual(mapping_set.withdrawn_by, self.owner)
+        self.assertEqual(mapping_set.withdrawn_by, self.owner.publisher)
         self.assertEqual(mapping_set.published_at, published_at)
 
     def test_admin_can_withdraw(self):
@@ -198,7 +198,7 @@ class TestWithdraw(LifecycleTestBase):
 class TestWhoManagesAVersion(LifecycleTestBase):
     def setUp(self):
         super().setUp()
-        self.editor = get_user_model().objects.create(username="editor")
+        self.editor = make_account("editor")
 
     def test_set_owner_can_publish_a_version_someone_else_submitted(self):
         draft = self.make_set(publisher=self.editor)
@@ -222,7 +222,7 @@ class TestWhoManagesAVersion(LifecycleTestBase):
 
     def test_version_must_be_in_the_urls_set(self):
         other_series = MappingSetSeries.objects.create(
-            set_uri="https://x/other", publisher=self.owner
+            set_uri="https://x/other", publisher=self.owner.publisher
         )
         draft = self.make_set()
         r = self.post(draft, "publish", self.owner, series=other_series)

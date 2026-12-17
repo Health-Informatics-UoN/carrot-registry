@@ -1,7 +1,5 @@
 """
-Carrot Mapping Registry (CMR)
-
-Phase 1 data models:
+Carrot Registry (CR) data models.
 
 Mapping sets are stored in SSSOM shape: a MappingSet (set-level metadata)
 contains many Mappings, each linking a subject Term to an object Term via
@@ -10,11 +8,10 @@ a Predicate, with a MappingJustification.
 
 import uuid
 
-from django.conf import settings
+from accounts.models import Publisher
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models.functions import Now
-from mapping.models import ScanReport
 
 # ---------------------------------------------------------------------------
 # Reference / controlled vocabulary tables
@@ -82,7 +79,7 @@ class Prefix(models.Model):
     one IRI: the same concept is one Term whatever name a file gave its
     namespace, and two files can't use one name for different namespaces.
     Seeded with the reserved prefixes (carrot, OMOP, SSSOM's built-ins...);
-    the registry_import DAG adds a file's prefixes the first time a term uses
+    the import worker adds a file's prefixes the first time a term uses
     them. Do not edit rows by hand: stored CURIEs depend on them.
     """
 
@@ -153,11 +150,11 @@ class ImportJob(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     submitted_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
+        Publisher,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="registry_import_jobs",
+        related_name="import_jobs",
     )
     status = models.CharField(
         max_length=16,
@@ -169,15 +166,14 @@ class ImportJob(models.Model):
     )
     file_key = models.CharField(max_length=500, blank=True, default="")
     validation_issues = models.JSONField(default=list, blank=True)
-    dag_run_id = models.CharField(max_length=255, blank=True, default="")
     # Shown to the submitter by the API, so it must not hold internal details.
     error_message = models.TextField(blank=True, default="")
-    # A database default, as the registry_import tests insert jobs with raw SQL.
+    # A database default, as the import tests insert jobs with raw SQL.
     created_at = models.DateTimeField(db_default=Now(), editable=False)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     params = models.JSONField(default=dict, blank=True)
-    # Written by the registry_import DAG on success, e.g.
+    # Written by the import worker on success, e.g.
     # {"rows": 1200, "terms_created": 340, "warnings": 2}.
     stats = models.JSONField(default=dict, blank=True)
     # The Registry Terms the submitter accepted (REGISTRY_TERMS_VERSION) and
@@ -211,26 +207,22 @@ class MappingSetSeries(models.Model):
     resolves as a link; any other set_uri gets a random one.
 
     The owner is whoever created the series: only they may add versions
-    (registry_import's set_owner_error, services.submit_direct_publish).
+    (the import's set_owner_error, services.submit_direct_publish).
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     set_uri = models.CharField(max_length=500, unique=True)
     publisher = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
+        Publisher,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="registry_mapping_set_series",
+        related_name="mapping_set_series",
     )
-    # Only populated for sets published from a scan report.
-    source_scan_report = models.ForeignKey(
-        ScanReport,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="registry_mapping_set_series",
-    )
+    # Only populated for sets published from another system: as on MappingSet.
+    source_system = models.CharField(max_length=255, blank=True, default="")
+    source_ref = models.CharField(max_length=255, blank=True, default="")
+    source_url = models.URLField(max_length=1000, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -273,23 +265,22 @@ class MappingSet(models.Model):
         blank=True,
         related_name="mapping_sets",
     )
-    # The user who submitted the import (ImportJob.submitted_by, copied so it outlives the job).
-    # Kept for provenance.
+    # Who submitted the import (ImportJob.submitted_by, copied so it outlives
+    # the job). Kept for provenance.
     publisher = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
+        Publisher,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="registry_mapping_sets",
+        related_name="mapping_sets",
     )
-    # Only populated when origin = CARROT_DIRECT_PUBLISH.
-    source_scan_report = models.ForeignKey(
-        ScanReport,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="registry_mapping_sets",
-    )
+    # Only populated when origin = CARROT_DIRECT_PUBLISH: the system that
+    # published it (its Keycloak client id, e.g. "mapper-central"), the
+    # record it was published from there (a Mapper scan report's uuid), and a
+    # link to that record.
+    source_system = models.CharField(max_length=255, blank=True, default="")
+    source_ref = models.CharField(max_length=255, blank=True, default="")
+    source_url = models.URLField(max_length=1000, blank=True, default="")
     # SSSOM spec version the set conforms to (e.g. "1.0"); tells re-parsers
     # how to read the original file later.
     sssom_version = models.CharField(max_length=20, blank=True, default="")
@@ -312,13 +303,13 @@ class MappingSet(models.Model):
     published_at = models.DateTimeField(null=True, blank=True)
     withdrawn_at = models.DateTimeField(null=True, blank=True)
     withdrawn_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
+        Publisher,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="+",
     )
-    # A database default too: the registry_import DAG inserts sets with raw SQL.
+    # A database default too: the import worker inserts sets with raw SQL.
     withdrawal_reason = models.TextField(blank=True, default="", db_default="")
 
     class Meta:
@@ -359,12 +350,14 @@ class TermLevel(models.TextChoices):
     VALUE = "VALUE", "Value"
 
 
-# set_uri base for sets published or exported from a scan report:
-# {namespace}{ScanReport.uuid} (registry.services.scan_report_set_uri, which
-# also gives the DAGs the mapping_set_id of SSSOM exports). Every version from
+# set_uri base for sets published or exported from a Mapper scan report:
+# {namespace}{scan report uuid} (registry.services.source_set_uri; Mapper uses
+# the same for the mapping_set_id of its SSSOM exports). Every version from
 # the same scan report shares one set_uri, and the uuid keeps it unique across
-# Carrot instances. The series of such a set has that uuid as its id
-# (series_id_for), so the set_uri is also the set's page URL.
+# Mapper instances. The series of such a set has that uuid as its id
+# (series_id_for), so the set_uri is also the set's page URL. Reserved for
+# Mapper's service accounts: people can't upload into it
+# (validation.check_set_identity).
 CARROT_MAPPING_SET_NAMESPACE = "https://carrot.ac.uk/registry/mapping-sets/"
 
 

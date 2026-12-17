@@ -16,7 +16,7 @@ from registry.models import (
     Status,
     Term,
 )
-from registry.permissions import can_manage_version
+from registry.permissions import can_manage_version, owns_series
 from registry.versions import ReleaseType
 
 
@@ -61,9 +61,42 @@ class RegistryTermsSerializer(serializers.Serializer):
         return value
 
 
-class ScanReportRegistryPublishSerializer(RegistryTermsSerializer):
-    """Set-level metadata for publishing a scan report's mappings to the registry."""
+class ActingPublisherSerializer(serializers.Serializer):
+    """The other system's user a service account publishes for."""
 
+    username = serializers.CharField(max_length=255)
+    display_name = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
+    )
+    orcid = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, default=""
+    )
+
+
+class IntegrationPublishSerializer(RegistryTermsSerializer):
+    """
+    A file another system (Mapper) built from one of its records (a scan
+    report), to publish as the next version of that record's mapping set.
+    Sent as multipart/form-data; ``publisher`` is a JSON-encoded object.
+    """
+
+    file = serializers.FileField(help_text="The SSSOM/TSV file to import.")
+    source_ref = serializers.UUIDField(
+        help_text="The record's uuid (a Mapper scan report's uuid). The set's "
+        "id is https://carrot.ac.uk/registry/mapping-sets/{source_ref}."
+    )
+    source_url = serializers.URLField(
+        max_length=1000,
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Link to the record in the other system.",
+    )
+    publisher = serializers.JSONField(
+        binary=True,
+        help_text='JSON: {"username": ..., "display_name": ..., "orcid": ...}, '
+        "the user the set is recorded as published by.",
+    )
     title = serializers.CharField(
         max_length=500,
         required=False,
@@ -90,13 +123,27 @@ class ScanReportRegistryPublishSerializer(RegistryTermsSerializer):
         default=Status.PUBLISHED,
         help_text="Status of the mapping set once the import succeeds.",
     )
-    include_author_orcid_ids = serializers.BooleanField(
-        default=False,
-        help_text=(
-            "Write the ORCID iD of each mapping's author (author_id) in the "
-            "published file. The publishing user's ORCID iD (creator_id) is "
-            "always included when their profile has one."
-        ),
+
+    def validate_publisher(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Must be a JSON object.")
+        publisher = ActingPublisherSerializer(data=value)
+        publisher.is_valid(raise_exception=True)
+        return publisher.validated_data
+
+
+class IntegrationActSerializer(serializers.Serializer):
+    """A status change another system makes for one of its users."""
+
+    acting_username = serializers.CharField(
+        max_length=255, help_text="The other system's user making the change."
+    )
+
+
+class IntegrationWithdrawSerializer(IntegrationActSerializer):
+    reason = serializers.CharField(
+        max_length=2000,
+        help_text="Why the set is withdrawn; shown with the set.",
     )
 
 
@@ -179,6 +226,7 @@ class RegistryUploadAcceptedSerializer(serializers.Serializer):
 class RegistryImportAcceptedSerializer(serializers.Serializer):
     import_job_id = serializers.UUIDField()
     status = serializers.ChoiceField(choices=ImportJobStatus.choices)
+    set_uri = serializers.CharField()
     set_version = serializers.CharField()
 
 
@@ -190,7 +238,8 @@ class NextVersionsSerializer(serializers.Serializer):
 
 class RegistryPublishJobSerializer(serializers.Serializer):
     """
-    A publish job's progress. error_message is omitted: it holds raw DAG errors.
+    A publish job's progress. error_message is omitted: the other system
+    polls imports/{id}/ for it.
 
     series and mapping_set identify the version the job loaded, so a client
     can link to it; both are null until the import has created it.
@@ -222,8 +271,8 @@ class RegistryPublishJobSerializer(serializers.Serializer):
 
 class RegistryPublishVersionsSerializer(serializers.Serializer):
     """
-    The scan report's highest version, the next one per release type, and
-    its latest publish job (the in-flight one, else the last to finish).
+    A record's mapping set's highest version, the next one per release type,
+    and its latest publish job (the in-flight one, else the last to finish).
     """
 
     series_id = serializers.UUIDField(allow_null=True)
@@ -272,11 +321,11 @@ class TermSerializer(serializers.ModelSerializer):
 
 
 def publisher_name(mapping_set) -> str | None:
-    """Display name of the user who published a set: full name, else username."""
-    user = mapping_set.publisher
-    if user is None:
+    """Display name of who published a set: their name, else username."""
+    publisher = mapping_set.publisher
+    if publisher is None:
         return None
-    return user.get_full_name() or user.username
+    return publisher.name
 
 
 class MappingSetBriefSerializer(serializers.ModelSerializer):
@@ -310,7 +359,6 @@ class MappingSetBriefSerializer(serializers.ModelSerializer):
 class MappingSetSeriesSerializer(serializers.ModelSerializer):
     """A mapping set and the versions of it the caller may see, newest first."""
 
-    source_scan_report = serializers.PrimaryKeyRelatedField(read_only=True)
     versions = serializers.SerializerMethodField()
     can_add_version = serializers.SerializerMethodField(
         help_text="Whether the caller owns the set, so may add versions to it. "
@@ -322,7 +370,9 @@ class MappingSetSeriesSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "set_uri",
-            "source_scan_report",
+            "source_system",
+            "source_ref",
+            "source_url",
             "created_at",
             "versions",
             "can_add_version",
@@ -332,12 +382,7 @@ class MappingSetSeriesSerializer(serializers.ModelSerializer):
         # The rule the upload check's set_uri_not_owned enforces.
         request = self.context.get("request")
         user = getattr(request, "user", None)
-        return bool(
-            user
-            and user.is_authenticated
-            and obj.publisher_id is not None
-            and obj.publisher_id == user.pk
-        )
+        return bool(user and user.is_authenticated and owns_series(user, obj))
 
     def get_versions(self, obj) -> list[dict]:
         # Set by the view: only the versions the caller may see.
@@ -445,7 +490,6 @@ class ImportProvenanceSerializer(serializers.ModelSerializer):
 
 class MappingSetDetailSerializer(MappingSetListSerializer):
     import_job = ImportProvenanceSerializer(allow_null=True)
-    source_scan_report = serializers.PrimaryKeyRelatedField(read_only=True)
     subject_count = serializers.IntegerField(read_only=True)
     object_count = serializers.IntegerField(read_only=True)
     has_file = serializers.SerializerMethodField()
@@ -461,7 +505,9 @@ class MappingSetDetailSerializer(MappingSetListSerializer):
             "withdrawn_at",
             "withdrawal_reason",
             "import_job",
-            "source_scan_report",
+            "source_system",
+            "source_ref",
+            "source_url",
             "subject_count",
             "object_count",
             "has_file",

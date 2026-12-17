@@ -1,6 +1,6 @@
 from django.urls import path
 
-from registry import views
+from registry import integration_views, views
 
 urlpatterns = [
     # Read: discovery, search, filter
@@ -79,9 +79,30 @@ urlpatterns = [
         views.MappingSetWithdrawView.as_view(),
         name="registry-mapping-set-withdraw",
     ),
+    # For other systems' service accounts (Mapper): see integration_views.
     path(
-        "scanreports/<int:pk>/registry-publish/",
-        views.ScanReportRegistryPublishView.as_view(),
-        name="registry-scan-report-publish",
+        "integrations/series/",
+        integration_views.IntegrationSeriesView.as_view(),
+        name="registry-integration-series",
+    ),
+    path(
+        "integrations/imports/",
+        integration_views.IntegrationImportView.as_view(),
+        name="registry-integration-import-list",
+    ),
+    path(
+        "integrations/imports/<uuid:pk>/",
+        integration_views.IntegrationImportDetailView.as_view(),
+        name="registry-integration-import-detail",
+    ),
+    path(
+        "integrations/versions/<uuid:pk>/publish/",
+        integration_views.IntegrationVersionPublishView.as_view(),
+        name="registry-integration-version-publish",
+    ),
+    path(
+        "integrations/versions/<uuid:pk>/withdraw/",
+        integration_views.IntegrationVersionWithdrawView.as_view(),
+        name="registry-integration-version-withdraw",
     ),
 ]

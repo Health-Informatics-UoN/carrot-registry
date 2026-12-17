@@ -3,7 +3,7 @@ SemVer versions of mapping sets published from a scan report.
 
 The registry accepts SemVer (MAJOR.MINOR.PATCH) or ISO date versions, and a
 new version must be higher than every existing one of its set_uri (enforced
-by the registry_import DAG, airflow libs/registry_import/set_versions.py).
+by the import, set_versions.py, ported from Mapper in phase 2).
 A direct publish always uses SemVer: the user picks the kind of release and
 the next version is derived from the highest existing one.
 """

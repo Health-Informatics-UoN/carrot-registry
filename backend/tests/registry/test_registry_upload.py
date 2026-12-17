@@ -3,11 +3,10 @@ import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
+from accounts.principals import ServiceClient
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.utils import timezone
-from mapping.models import ScanReport
 from registry import services
 from registry.models import (
     REGISTRY_TERMS_VERSION,
@@ -21,6 +20,8 @@ from registry.models import (
 )
 from registry.validation import validate_upload
 from rest_framework.test import APIClient
+
+from tests.registry.registry_test_helper import make_account
 
 BASE = "/api/v2/registry/imports/"
 LICENSE_IRI = "https://spdx.org/licenses/CC-BY-4.0.html"
@@ -61,9 +62,8 @@ def sssom(
 
 class UploadTestBase(TestCase):
     def setUp(self):
-        User = get_user_model()
-        self.user = User.objects.create(username="uploader")
-        self.other = User.objects.create(username="other")
+        self.user = make_account("uploader")
+        self.other = make_account("other")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
         self.license, _ = License.objects.get_or_create(
@@ -77,14 +77,18 @@ class UploadTestBase(TestCase):
         )
 
         storage = patch("registry.services.StorageService")
-        worker = patch("registry.services.worker_service")
+        notify = patch("registry.services.notify_worker")
         self.storage = storage.start().return_value
-        self.worker = worker.start()
-        self.worker.trigger_registry_import.return_value = "manual__1"
+        self.notify = notify.start()
         self.addCleanup(storage.stop)
-        self.addCleanup(worker.stop)
+        self.addCleanup(notify.stop)
 
-    def make_set(self, publisher=None, version="1.0.0", title="Existing", **kwargs):
+    @staticmethod
+    def latest_job() -> ImportJob:
+        return ImportJob.objects.latest("created_at")
+
+    def make_set(self, account=None, version="1.0.0", title="Existing", **kwargs):
+        publisher = account.publisher if account else None
         series, _ = MappingSetSeries.objects.get_or_create(
             set_uri="https://example.org/sets/a", defaults={"publisher": publisher}
         )
@@ -116,7 +120,7 @@ class UploadTestBase(TestCase):
     def in_flight_job(self, version, status=ImportJobStatus.RUNNING, **kwargs):
         """Another import of a version of the test set, still under way."""
         return ImportJob.objects.create(
-            submitted_by=self.user,
+            submitted_by=self.user.publisher,
             origin_id=Origin.SSSOM_UPLOAD,
             status=status,
             params={
@@ -151,7 +155,7 @@ class TestValidate(UploadTestBase):
         self.assertEqual(r.data["description"], "")
         self.assertFalse(ImportJob.objects.exists())
         self.storage.upload_file.assert_not_called()
-        self.worker.trigger_registry_import.assert_not_called()
+        self.notify.assert_not_called()
 
     def test_requires_authentication(self):
         self.client.force_authenticate(None)
@@ -201,7 +205,7 @@ class TestValidate(UploadTestBase):
         self.assertEqual(r.data["description"], "Mappings for the X study")
         self.assert_rejected(sssom(description="[a, b]"), "invalid_metadata")
 
-    def test_mappings_table_is_left_to_the_dag(self):
+    def test_mappings_table_is_left_to_the_import(self):
         r = self.validate(sssom(rows=["broken", "NOPE:1\tskos:madeUp"]))
         self.assertTrue(r.data["valid"], r.data["issues"])
         r = self.validate(sssom(header="not\ta\tvalid\theader", rows=[]))
@@ -240,7 +244,7 @@ class TestValidate(UploadTestBase):
                 self.assert_rejected(sssom(version=version), "invalid_set_version")
 
     def test_new_version_must_be_higher_and_the_same_scheme(self):
-        self.make_set(publisher=self.user, version="1.2.0")
+        self.make_set(account=self.user, version="1.2.0")
         for version, code in (
             ('"1.1.0"', "set_version_not_newer"),
             ('"2026-11-04"', "set_version_scheme_mismatch"),
@@ -279,26 +283,30 @@ class TestValidate(UploadTestBase):
                 self.assertEqual(r.data["license"], license_id)
 
     def test_set_identity_conflicts(self):
-        self.make_set(publisher=self.other, version="0.9.0")
+        self.make_set(account=self.other, version="0.9.0")
         r = self.assert_rejected(sssom(), "set_uri_not_owned")
         self.assertEqual(r.status_code, 200)
 
     def test_existing_version(self):
-        self.make_set(publisher=self.user)
+        self.make_set(account=self.user)
         self.assert_rejected(sssom(), "set_version_exists")
 
     def test_publisher_can_add_a_version(self):
-        self.make_set(publisher=self.user, version="0.9.0")
+        self.make_set(account=self.user, version="0.9.0")
         self.assertTrue(self.validate(sssom()).data["valid"])
 
-    def test_local_scan_report_uri_is_reserved(self):
-        report = ScanReport.objects.create(name="Report", dataset="Data")
-        uri = f"https://carrot.ac.uk/registry/mapping-sets/{report.uuid}"
+    def test_carrot_set_ids_are_reserved_for_mapper(self):
+        # Mapper publishes these through integrations/imports/; people can't
+        # upload into them, whichever Mapper instance the scan report is on.
+        uri = f"https://carrot.ac.uk/registry/mapping-sets/{uuid.uuid4()}"
         self.assert_rejected(sssom(set_uri=uri), "set_uri_reserved")
 
-    def test_other_instances_scan_report_uri_is_allowed(self):
-        uri = f"https://carrot.ac.uk/registry/mapping-sets/{uuid.uuid4()}"
-        self.assertTrue(self.validate(sssom(set_uri=uri)).data["valid"])
+    def test_service_accounts_cannot_upload(self):
+        self.client.force_authenticate(
+            ServiceClient("mapper-central", ["publish-on-behalf"])
+        )
+        self.assertEqual(self.validate(sssom()).status_code, 403)
+        self.assertEqual(self.upload().status_code, 403)
 
 
 class TestUpload(UploadTestBase):
@@ -310,30 +318,22 @@ class TestUpload(UploadTestBase):
         self.assertEqual(r.data["import_job_id"], str(job.id))
         self.assertEqual(r.data["status"], ImportJobStatus.PENDING)
         self.assertEqual(r.headers["Location"], f"{BASE}{job.id}/")
-        self.assertEqual(job.submitted_by, self.user)
+        self.assertEqual(job.submitted_by, self.user.publisher)
         self.assertEqual(job.origin_id, Origin.SSSOM_UPLOAD)
         self.assertEqual(job.file_key, f"imports/{job.id}/original.sssom.tsv")
-        self.assertEqual(job.dag_run_id, "manual__1")
         self.assertEqual(job.params["sha256"], hashlib.sha256(content).hexdigest())
         self.assertEqual(job.terms_version, REGISTRY_TERMS_VERSION)
         self.assertIsNotNone(job.terms_accepted_at)
         self.assertEqual(r.data["set_uri"], "https://example.org/sets/a")
         self.assertEqual(r.data["set_version"], "1.0.0")
 
-        args, kwargs = self.storage.upload_file.call_args
-        self.assertEqual(args[0], job.file_key)
-        self.assertEqual(args[1], "registry-sssom")
-        self.assertEqual(args[2].getvalue(), content)
-        self.assertTrue(kwargs["use_read_method"])
-        self.worker.trigger_registry_import.assert_called_once_with(
-            {
-                "import_job_id": str(job.id),
-                "origin": Origin.SSSOM_UPLOAD,
-                "user_id": self.user.pk,
-                "file_key": job.file_key,
-                "overrides": {"status": Status.PUBLISHED},
-            }
+        self.storage.upload_file.assert_called_once_with(
+            job.file_key, "registry-sssom", content, "text/tab-separated-values"
         )
+        self.notify.assert_called_once_with(job.id)
+        self.assertEqual(job.params["origin"], Origin.SSSOM_UPLOAD)
+        self.assertEqual(job.params["file_key"], job.file_key)
+        self.assertEqual(job.params["overrides"], {"status": Status.PUBLISHED})
 
     def test_invalid_metadata_is_rejected_with_its_issues(self):
         r = self.upload(sssom(version='"v1"'))
@@ -345,7 +345,7 @@ class TestUpload(UploadTestBase):
 
     def test_draft_can_be_requested(self):
         self.assertEqual(self.upload(status=Status.DRAFT).status_code, 202)
-        conf = self.worker.trigger_registry_import.call_args.args[0]
+        conf = self.latest_job().params
         self.assertEqual(conf["overrides"]["status"], Status.DRAFT)
 
     def test_withdrawn_status_is_refused(self):
@@ -362,7 +362,7 @@ class TestUpload(UploadTestBase):
         self.assertFalse(ImportJob.objects.exists())
 
     def test_set_without_a_publisher_is_not_owned(self):
-        self.make_set(publisher=None, version="0.9.0")
+        self.make_set(account=None, version="0.9.0")
         r = self.upload()
         self.assertEqual(r.status_code, 409)
         self.assertIn("set_uri_not_owned", self.codes(r))
@@ -374,9 +374,9 @@ class TestUpload(UploadTestBase):
         self.assertEqual(r.status_code, 409)
         self.assertIn("set_uri_reserved", self.codes(r))
 
-    def test_license_is_left_to_the_dag(self):
+    def test_license_is_left_to_the_import(self):
         self.assertEqual(self.upload().status_code, 202)
-        conf = self.worker.trigger_registry_import.call_args.args[0]
+        conf = self.latest_job().params
         self.assertEqual(conf["overrides"], {"status": Status.PUBLISHED})
 
     def test_license_not_in_the_registry_is_400(self):
@@ -386,14 +386,14 @@ class TestUpload(UploadTestBase):
         self.assertFalse(ImportJob.objects.exists())
 
     def test_identity_conflicts_are_409(self):
-        self.make_set(publisher=self.user)
+        self.make_set(account=self.user)
         r = self.upload()
         self.assertEqual(r.status_code, 409)
         self.assertIn("set_version_exists", self.codes(r))
         self.assertFalse(ImportJob.objects.exists())
 
     def test_older_version_is_409(self):
-        self.make_set(publisher=self.user, version="2.0.0")
+        self.make_set(account=self.user, version="2.0.0")
         r = self.upload()
         self.assertEqual(r.status_code, 409)
         self.assertIn("set_version_not_newer", self.codes(r))
@@ -404,7 +404,7 @@ class TestUpload(UploadTestBase):
         self.assertIn("invalid_set_version", self.codes(r))
 
     def test_another_users_set_is_409(self):
-        self.make_set(publisher=self.other, version="0.9.0")
+        self.make_set(account=self.other, version="0.9.0")
         r = self.upload()
         self.assertEqual(r.status_code, 409)
         self.assertIn("set_uri_not_owned", self.codes(r))
@@ -415,14 +415,14 @@ class TestUpload(UploadTestBase):
         self.assertEqual(second.status_code, 202)
         self.assertEqual(second.data["import_job_id"], first.data["import_job_id"])
         self.assertEqual(ImportJob.objects.count(), 1)
-        self.worker.trigger_registry_import.assert_called_once()
+        self.notify.assert_called_once()
 
     def test_repeat_while_its_set_is_loaded_returns_the_same_job(self):
         first = self.upload()
         job = ImportJob.objects.get(pk=first.data["import_job_id"])
         job.status = ImportJobStatus.RUNNING
         job.save(update_fields=["status"])
-        self.make_set(publisher=self.user, import_job=job)
+        self.make_set(account=self.user, import_job=job)
         self.assertEqual(self.upload().data["import_job_id"], str(job.id))
         r = self.validate(sssom())
         self.assertTrue(r.data["valid"], r.data["issues"])
@@ -462,7 +462,7 @@ class TestUpload(UploadTestBase):
         ImportJob.objects.filter(pk=first.data["import_job_id"]).update(
             status=ImportJobStatus.SUCCEEDED
         )
-        self.make_set(publisher=self.user)
+        self.make_set(account=self.user)
         second = self.upload(headers=headers)
         self.assertEqual(second.status_code, 202)
         self.assertEqual(second.data["import_job_id"], first.data["import_job_id"])
@@ -493,13 +493,13 @@ class TestUpload(UploadTestBase):
         self.assertEqual(job.status, ImportJobStatus.FAILED)
         self.assertNotIn("secret", job.error_message)
         self.assertIsNotNone(job.finished_at)
-        self.worker.trigger_registry_import.assert_not_called()
+        self.notify.assert_not_called()
 
-    def test_trigger_failure_fails_the_job_and_allows_a_retry(self):
-        self.worker.trigger_registry_import.side_effect = RuntimeError("down")
+    def test_storage_failure_allows_a_retry(self):
+        self.storage.upload_file.side_effect = ValueError("down")
         self.assertEqual(self.upload().status_code, 503)
         self.assertEqual(ImportJob.objects.get().status, ImportJobStatus.FAILED)
-        self.worker.trigger_registry_import.side_effect = None
+        self.storage.upload_file.side_effect = None
         self.assertEqual(self.upload().status_code, 202)
 
     def test_job_can_be_polled_at_its_location(self):
@@ -584,17 +584,8 @@ class TestUnfinishedImports(UploadTestBase):
         self.assertEqual(r.status_code, 409)
         self.assertIn("version_in_flight", self.codes(r))
 
-    def test_untriggered_pending_job_stops_blocking_after_ten_minutes(self):
+    def test_pending_job_stops_blocking_after_an_hour(self):
         job = self.in_flight_job("1.0.0", status=ImportJobStatus.PENDING)
-        self.age(job, minutes=11)
-        r = self.upload()
-        self.assertEqual(r.status_code, 202, r.data)
-        self.assertNotEqual(r.data["import_job_id"], str(job.id))
-
-    def test_triggered_pending_job_stops_blocking_after_an_hour(self):
-        job = self.in_flight_job(
-            "1.0.0", status=ImportJobStatus.PENDING, dag_run_id="manual__x"
-        )
         self.age(job, minutes=30)
         self.assertEqual(self.upload().status_code, 409)
         self.age(job, minutes=61)
@@ -608,14 +599,13 @@ class TestUnfinishedImports(UploadTestBase):
     def test_stale_repeat_of_the_same_file_gets_a_new_job(self):
         first = self.upload()
         job = ImportJob.objects.get(pk=first.data["import_job_id"])
-        ImportJob.objects.filter(pk=job.pk).update(dag_run_id="")
-        self.age(job, minutes=11)
+        self.age(job, minutes=61)
         second = self.upload()
         self.assertEqual(second.status_code, 202)
         self.assertNotEqual(second.data["import_job_id"], first.data["import_job_id"])
 
     def test_versions_being_imported_count_as_existing(self):
-        self.make_set(publisher=self.user, version="1.0.0")
+        self.make_set(account=self.user, version="1.0.0")
         self.in_flight_job("1.2.0")
         r = self.upload(sssom(version='"1.1.0"'))
         self.assertEqual(r.status_code, 409)
@@ -628,9 +618,9 @@ class TestUnfinishedImports(UploadTestBase):
         self.assertEqual(self.upload(sssom(version='"1.3.0"')).status_code, 202)
 
     def test_direct_publish_in_progress_counts_too(self):
-        self.make_set(publisher=self.user, version="1.0.0")
+        self.make_set(account=self.user, version="1.0.0")
         ImportJob.objects.create(
-            submitted_by=self.user,
+            submitted_by=self.user.publisher,
             origin_id=Origin.CARROT_DIRECT_PUBLISH,
             status=ImportJobStatus.RUNNING,
             params={
@@ -655,7 +645,7 @@ class TestUploadIdempotencyUnderLock(UploadTestBase):
 
         with patch.object(services, "lock_set_identity", side_effect=record):
             self.upload(headers={"Idempotency-Key": "abc"})
-        self.assertEqual(locks[0], f"idempotency:{self.user.pk}:abc")
+        self.assertEqual(locks[0], f"idempotency:{self.user.publisher.pk}:abc")
 
 
 class TestSetTitle(UploadTestBase):
@@ -664,14 +654,14 @@ class TestSetTitle(UploadTestBase):
     def setUp(self):
         super().setUp()
         self.make_set(
-            publisher=self.user,
+            account=self.user,
             version="1.0.0",
             title="First title",
             description="First description",
         )
 
     def conf_overrides(self):
-        return self.worker.trigger_registry_import.call_args.args[0]["overrides"]
+        return self.latest_job().params["overrides"]
 
     def test_first_version_needs_a_title(self):
         content = sssom(set_uri="https://example.org/sets/new", title=None)

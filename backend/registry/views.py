@@ -1,8 +1,7 @@
 import logging
-from importlib.metadata import version
 
-from api.mixins import ScanReportPermissionMixin
-from api.paginations import CustomPagination
+from accounts.permissions import IsAccount
+from accounts.principals import acting_publisher, owned_publishers
 from django.conf import settings
 from django.db.models import (
     Count,
@@ -19,7 +18,6 @@ from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
-from mapping.models import ScanReport
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.generics import GenericAPIView, ListAPIView, RetrieveAPIView
@@ -27,7 +25,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
-from services.storage_service import StorageService
+from storage.service import StorageService
 
 from registry.download_helpers import StorageUnavailable, sssom_download_filename
 from registry.filters import (
@@ -48,6 +46,7 @@ from registry.models import (
     Predicate,
     Status,
 )
+from registry.paginations import CustomPagination
 from registry.permissions import (
     CanManageMappingSetVersion,
     published_mappings,
@@ -66,21 +65,16 @@ from registry.serializers import (
     MappingSetSeriesSerializer,
     MappingSetWithdrawSerializer,
     PredicateSerializer,
-    RegistryImportAcceptedSerializer,
-    RegistryPublishVersionsSerializer,
     RegistryUploadAcceptedSerializer,
     RegistryUploadCheckSerializer,
     RegistryUploadSerializer,
     RegistryUploadValidationSerializer,
-    ScanReportRegistryPublishSerializer,
     TermSerializer,
 )
 from registry.services import (
     UploadRejected,
     dry_run_upload,
-    next_versions,
     publish_mapping_set,
-    submit_direct_publish,
     submit_upload,
     withdraw_mapping_set,
 )
@@ -97,53 +91,6 @@ storage_service = StorageService()
 MAX_IDEMPOTENCY_KEY_LENGTH = 255
 
 
-class ScanReportRegistryPublishView(ScanReportPermissionMixin, GenericAPIView):
-    """
-    Publish a scan report's mappings to the Carrot Mapping Registry.
-
-    GET returns the set's latest version, the version each release type
-    would publish, and the scan report's latest publish job. POST (edit or
-    admin rights on the scan report) publishes the next version of the chosen
-    release type. The import runs asynchronously: poll GET for its status.
-    """
-
-    queryset = ScanReport.objects.all()
-    serializer_class = ScanReportRegistryPublishSerializer
-    http_method_names = ["get", "post"]
-
-    @extend_schema(responses={200: RegistryPublishVersionsSerializer})
-    def get(self, request, *args, **kwargs):
-        return Response(
-            RegistryPublishVersionsSerializer(next_versions(self.scan_report)).data
-        )
-
-    @extend_schema(
-        request=ScanReportRegistryPublishSerializer,
-        responses={202: RegistryImportAcceptedSerializer},
-    )
-    def post(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        job, _ = submit_direct_publish(
-            scan_report=self.scan_report,
-            user=request.user,
-            metadata=serializer.validated_data,
-            mapper_version=version("api"),
-        )
-
-        return Response(
-            RegistryImportAcceptedSerializer(
-                {
-                    "import_job_id": job.id,
-                    "status": job.status,
-                    "set_version": job.params["overrides"]["set_version"],
-                }
-            ).data,
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-
 class MappingSetStatusView(GenericAPIView):
     """
     Base for the endpoints that move a version of a mapping set through its
@@ -152,7 +99,7 @@ class MappingSetStatusView(GenericAPIView):
     """
 
     serializer_class = MappingSetDetailSerializer
-    permission_classes = [IsAuthenticated, CanManageMappingSetVersion]
+    permission_classes = [IsAuthenticated, IsAccount, CanManageMappingSetVersion]
     http_method_names = ["post"]
 
     def get_queryset(self):
@@ -180,7 +127,7 @@ class MappingSetPublishView(MappingSetStatusView):
     )
     def post(self, request, *args, **kwargs):
         mapping_set = self.get_object()
-        publish_mapping_set(mapping_set.pk, request.user)
+        publish_mapping_set(mapping_set.pk, acting_publisher(request.user))
         return self.updated_response()
 
 
@@ -206,7 +153,9 @@ class MappingSetWithdrawView(MappingSetStatusView):
         serializer = MappingSetWithdrawSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         withdraw_mapping_set(
-            mapping_set.pk, request.user, serializer.validated_data["reason"]
+            mapping_set.pk,
+            acting_publisher(request.user),
+            serializer.validated_data["reason"],
         )
         return self.updated_response()
 
@@ -220,7 +169,7 @@ class ImportValidateView(GenericAPIView):
     """
 
     serializer_class = RegistryUploadCheckSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsAccount]
     parser_classes = [MultiPartParser]
     http_method_names = ["post"]
 
@@ -248,7 +197,7 @@ class SSSOMImportView(ListAPIView):
     """
 
     serializer_class = ImportJobSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsAccount]
     pagination_class = CustomPagination
     parser_classes = [MultiPartParser]
     filter_backends = [DjangoFilterBackend]
@@ -258,7 +207,7 @@ class SSSOMImportView(ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return ImportJob.objects.none()
         return ImportJob.objects.filter(
-            submitted_by=self.request.user
+            submitted_by__in=owned_publishers(self.request.user)
         ).prefetch_related("mapping_sets__series")
 
     @extend_schema(
@@ -322,7 +271,7 @@ class ImportJobDetailView(RetrieveAPIView):
     """
 
     serializer_class = ImportJobSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsAccount]
 
     def get_queryset(self):
         return visible_import_jobs(self.request.user).prefetch_related(
@@ -390,7 +339,7 @@ class MappingSetListView(PublicReadMixin, ListAPIView):
         "mapping_count",
         "version_count",
         "license_id",
-        "publisher__username",
+        "publisher__display_name",
     ]
     ordering = ["-published_at", "-created_at"]
 
@@ -535,7 +484,7 @@ class MappingQuerysetMixin:
         "mapping_set__object_source",
         "mapping_set__license_id",
         "mapping_set__published_at",
-        "mapping_set__publisher__username",
+        "mapping_set__publisher__display_name",
     ]
     ordering = ["id"]
 

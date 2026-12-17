@@ -10,6 +10,7 @@ import logging
 import requests
 from django.conf import settings
 from django.db import connection
+from storage.service import blob_service_client
 
 logger = logging.getLogger(__name__)
 
@@ -21,20 +22,6 @@ def check_database() -> str | None:
         cursor.execute("SELECT 1")
         cursor.fetchone()
     return None
-
-
-def blob_service_client():
-    from azure.storage.blob import BlobServiceClient
-
-    if settings.STORAGE_CONN_STRING:
-        return BlobServiceClient.from_connection_string(settings.STORAGE_CONN_STRING)
-    if settings.STORAGE_ACCOUNT_URL:
-        from azure.identity import DefaultAzureCredential
-
-        return BlobServiceClient(
-            settings.STORAGE_ACCOUNT_URL, credential=DefaultAzureCredential()
-        )
-    raise RuntimeError("neither STORAGE_CONN_STRING nor STORAGE_ACCOUNT_URL is set")
 
 
 def check_storage() -> str | None:

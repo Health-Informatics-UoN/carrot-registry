@@ -3,13 +3,14 @@ Helpers for registry imports, shared by registry.services (submitting uploads
 and direct publishes), registry.serializers and registry.views.
 """
 
+from accounts.models import Publisher
 from django.db import connection
 from django.utils import timezone
 
 from registry.models import ImportJob, ImportJobStatus, Origin
 from registry.validation import ValidationReport
 
-# Shown to the submitter when a job's file couldn't be stored or its DAG run
+# Shown to the submitter when a job's file couldn't be stored, so its import
 # couldn't be started (also registry.services.WorkerUnavailable's message).
 IMPORT_NOT_STARTED = "The registry import could not be started, please try again later."
 
@@ -27,17 +28,19 @@ def job_set_identity(job: ImportJob) -> tuple[str, str]:
 
 
 def fail_unstarted_job(job: ImportJob) -> None:
-    """Mark a job FAILED whose file couldn't be stored or whose run couldn't start."""
+    """Mark a job FAILED whose file couldn't be stored."""
     job.status = ImportJobStatus.FAILED
     job.error_message = IMPORT_NOT_STARTED
     job.finished_at = timezone.now()
     job.save(update_fields=["status", "error_message", "finished_at"])
 
 
-def is_same_upload(job: ImportJob, report: ValidationReport, user, status) -> bool:
-    """Whether ``job`` imports this user's same file with the same status."""
+def is_same_upload(
+    job: ImportJob, report: ValidationReport, publisher: Publisher, status
+) -> bool:
+    """Whether ``job`` imports this publisher's same file with the same status."""
     return (
-        job.submitted_by_id == user.pk
+        job.submitted_by_id == publisher.pk
         and job.params.get("sha256") == report.sha256
         and job.params.get("overrides", {}).get("status") == status
     )
@@ -46,7 +49,7 @@ def is_same_upload(job: ImportJob, report: ValidationReport, user, status) -> bo
 def lock_set_identity(set_uri: str) -> None:
     """
     Serialise submissions of one set_uri until the transaction ends, so two
-    requests can't both pass the checks. The key differs from the DAG's load
+    requests can't both pass the checks. The key differs from the import's load
     lock: a request must not wait for a long-running load.
     """
     with connection.cursor() as cursor:
@@ -65,11 +68,13 @@ def add_in_flight_conflict(report: ValidationReport, job: ImportJob) -> None:
     )
 
 
-def earlier_upload_with_key(user, idempotency_key: str) -> ImportJob | None:
-    """The user's upload sent with this Idempotency-Key, unless it failed."""
+def earlier_upload_with_key(
+    publisher: Publisher, idempotency_key: str
+) -> ImportJob | None:
+    """The publisher's upload sent with this Idempotency-Key, unless it failed."""
     return (
         ImportJob.objects.filter(
-            submitted_by=user,
+            submitted_by=publisher,
             origin_id=Origin.SSSOM_UPLOAD,
             params__idempotency_key=idempotency_key,
         )

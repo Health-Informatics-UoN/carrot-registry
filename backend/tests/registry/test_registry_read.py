@@ -1,7 +1,7 @@
 import uuid
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
+from accounts.models import Publisher
 from django.test import TestCase
 from django.utils import timezone
 from registry.models import (
@@ -19,7 +19,7 @@ from registry.models import (
 )
 from rest_framework.test import APIClient
 
-from test.registry_test_helper import series_id_for
+from tests.registry.registry_test_helper import make_account, series_id_for
 
 BASE = "/api/v2/registry/"
 
@@ -36,10 +36,9 @@ def make_term(iri, label, kind=TermKind.OBJECT, **kwargs):
 
 class RegistryReadTestBase(TestCase):
     def setUp(self):
-        User = get_user_model()
-        self.owner = User.objects.create(username="owner")
-        self.other = User.objects.create(username="other")
-        self.admin = User.objects.create(username="admin", is_staff=True)
+        self.owner = make_account("owner")
+        self.other = make_account("other")
+        self.admin = make_account("admin", admin=True)
         self.client = APIClient()
 
         self.license, _ = License.objects.get_or_create(
@@ -52,7 +51,7 @@ class RegistryReadTestBase(TestCase):
         )
 
         self.job = ImportJob.objects.create(
-            submitted_by=self.owner, origin_id=Origin.SSSOM_UPLOAD
+            submitted_by=self.owner.publisher, origin_id=Origin.SSSOM_UPLOAD
         )
         now = timezone.now()
         self.v1 = self.make_set(
@@ -77,7 +76,7 @@ class RegistryReadTestBase(TestCase):
             Status.DRAFT,
             set_uri="https://x/draft",
             import_job=self.job,
-            publisher=self.owner,
+            publisher=self.owner.publisher,
         )
 
         # Terms
@@ -167,7 +166,7 @@ class TestMappingSetList(RegistryReadTestBase):
             "1.0.0",
             Status.PUBLISHED,
             set_uri="https://x/mine",
-            publisher=self.owner,
+            publisher=self.owner.publisher,
         )
         r = self.get(
             "mapping-sets/",
@@ -179,7 +178,7 @@ class TestMappingSetList(RegistryReadTestBase):
 
     def test_mine_includes_versions_of_a_set_the_caller_owns(self):
         series = MappingSetSeries.objects.create(
-            set_uri="https://x/owned", publisher=self.owner
+            set_uri="https://x/owned", publisher=self.owner.publisher
         )
         by_editor = MappingSet.objects.create(
             series=series,
@@ -187,7 +186,7 @@ class TestMappingSetList(RegistryReadTestBase):
             title="Edited",
             origin_id=Origin.SSSOM_UPLOAD,
             status_id=Status.PUBLISHED,
-            publisher=self.other,
+            publisher=self.other.publisher,
         )
         r = self.get("mapping-sets/", user=self.owner, mine="true")
         self.assertEqual(self.ids(r), [str(by_editor.id)])
@@ -414,11 +413,11 @@ class TestMappingSetSeries(RegistryReadTestBase):
 
     def test_series_can_add_version_only_for_its_owner(self):
         series = self.v1.series
-        series.publisher = self.owner
+        series.publisher = self.owner.publisher
         series.save()
         # Admins and a version's publisher may manage it, but only the owner
         # may add versions (set_uri_not_owned).
-        self.v2.publisher = self.other
+        self.v2.publisher = self.other.publisher
         self.v2.save()
         path = f"mapping-sets/{series.id}/"
         self.assertTrue(self.get(path, user=self.owner).data["can_add_version"])
@@ -585,16 +584,36 @@ class TestRegistryUiSupport(RegistryReadTestBase):
         self.assertEqual(self.ids(r)[0], self.m1.id)
 
     def test_publisher_display_name(self):
-        self.v2.publisher = self.owner
+        self.v2.publisher = self.owner.publisher
         self.v2.save()
         r = self.get("mapping-sets/", latest="true")
         self.assertEqual(r.data["results"][0]["publisher"], "owner")
-        self.owner.first_name, self.owner.last_name = "Ada", "Lovelace"
+        # A new name in their Keycloak token, synced on their next request.
+        self.owner.display_name = "Ada Lovelace"
         self.owner.save()
+        Publisher.for_account(self.owner)
         r = self.get(f"mappings/{self.m2.id}/")
         self.assertEqual(r.data["mapping_set"]["publisher"], "Ada Lovelace")
         r = self.get(f"mappings/{self.m1.id}/")
         self.assertIsNone(r.data["mapping_set"]["publisher"])
+
+    def test_external_publisher_and_source(self):
+        self.v2.publisher = Publisher.external(
+            "mapper-central", "jdoe", display_name="Jane Doe"
+        )
+        self.v2.source_system = "mapper-central"
+        self.v2.source_ref = "6f1c0c3e-0000-4000-8000-000000000001"
+        self.v2.source_url = "https://mapper.example.org/scanreports/7/"
+        self.v2.save()
+        r = self.get(f"mapping-sets/{self.v2.series_id}/versions/{self.v2.id}/")
+        self.assertEqual(r.data["publisher"], "Jane Doe")
+        self.assertEqual(r.data["source_system"], "mapper-central")
+        self.assertEqual(r.data["source_url"], self.v2.source_url)
+        self.assertNotIn("source_scan_report", r.data)
+        # Without a display name, the external username.
+        Publisher.objects.filter(pk=self.v2.publisher_id).update(display_name="")
+        r = self.get(f"mapping-sets/{self.v2.series_id}/versions/{self.v2.id}/")
+        self.assertEqual(r.data["publisher"], "jdoe")
 
     def test_version_count_on_list(self):
         r = self.get("mapping-sets/", latest="true")

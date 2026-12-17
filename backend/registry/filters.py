@@ -14,6 +14,7 @@ from registry.models import (
     TermKind,
     TermLevel,
 )
+from registry.permissions import owns_set_or_version
 from registry.search import (
     order_by_relevance,
     search_mapping_sets,
@@ -106,11 +107,7 @@ class MappingSetFilter(filters.FilterSet):
             return queryset.none()
         # The same ownership the visibility rules use (registry/permissions.py),
         # without the admin override: "mine" is never everything.
-        return queryset.filter(
-            Q(publisher=user)
-            | Q(series__publisher=user)
-            | Q(import_job__submitted_by=user)
-        )
+        return queryset.filter(owns_set_or_version(user))
 
     def filter_latest(self, queryset, name, value):
         if not value:

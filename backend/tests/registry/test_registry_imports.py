@@ -1,6 +1,5 @@
 from datetime import timedelta
 
-from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 from registry.models import (
@@ -13,22 +12,23 @@ from registry.models import (
 )
 from rest_framework.test import APIClient
 
+from tests.registry.registry_test_helper import make_account
+
 BASE = "/api/v2/registry/imports/"
 
 
 class TestImportJobs(TestCase):
     def setUp(self):
-        User = get_user_model()
-        self.owner = User.objects.create(username="owner")
-        self.other = User.objects.create(username="other")
-        self.admin = User.objects.create(username="admin", is_staff=True)
+        self.owner = make_account("owner")
+        self.other = make_account("other")
+        self.admin = make_account("admin", admin=True)
         self.client = APIClient()
         self.job = self.make_job(self.owner)
 
     @staticmethod
     def make_job(user, **kwargs):
         return ImportJob.objects.create(
-            submitted_by=user, origin_id=Origin.SSSOM_UPLOAD, **kwargs
+            submitted_by=user.publisher, origin_id=Origin.SSSOM_UPLOAD, **kwargs
         )
 
     def add_set(self, job):
@@ -91,8 +91,7 @@ class TestImportJobs(TestCase):
             validation_issues=issues,
             error_message="SSSOM file failed validation",
             file_key="imports/secret/original.sssom.tsv",
-            dag_run_id="manual__1",
-            params={"user_id": self.owner.id},
+            params={"sha256": "abc"},
         )
         data = self.get(f"{BASE}{job.id}/", self.owner).data
         self.assertEqual(data["status"], ImportJobStatus.FAILED)
@@ -100,7 +99,7 @@ class TestImportJobs(TestCase):
         self.assertEqual(data["validation_issues"], issues)
         self.assertEqual(data["error_message"], "SSSOM file failed validation")
         self.assertIsNotNone(data["created_at"])
-        for internal in ("file_key", "dag_run_id", "params", "submitted_by"):
+        for internal in ("file_key", "params", "submitted_by"):
             self.assertNotIn(internal, data)
 
     def test_mapping_set_appears_once_the_job_has_succeeded(self):

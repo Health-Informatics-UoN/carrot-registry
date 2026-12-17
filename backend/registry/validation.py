@@ -6,15 +6,15 @@ Only the YAML metadata block is checked: the file itself, the set's id,
 version, title and license, and whether the uploader may add this version to
 the set. These are the mistakes uploaders make most often, they need the
 database, and they give the preview the upload UI shows. The mappings table
-(its columns, prefixes and every row) is left to the registry_import DAG,
-which checks the whole file, so a file that passes here can still fail there.
+(its columns, prefixes and every row) is left to the import worker, which
+checks the whole file, so a file that passes here can still fail there.
 
 The version, license and set-identity rules and their issue codes follow the
-DAG's ``libs/registry_import/full_validate_and_load_checks.py`` and
-``set_versions.py``, which this API cannot import, so keep the two in step.
+import's ``full_validate_and_load_checks.py`` and ``set_versions.py`` (ported
+from Mapper's registry_import DAG in phase 2), so keep the two in step.
 Requiring a mapping_set_id, and a mapping_set_title for a set's first version,
-is the upload API's own rule (the DAG falls back to a new Carrot set id, and to
-the set id as the title). Later versions keep the first version's title and
+is the upload API's own rule (the import falls back to a new Carrot set id, and
+to the set id as the title). Later versions keep the first version's title and
 description, as direct publish does (apply_set_title).
 """
 
@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
@@ -32,7 +31,6 @@ from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.db.models import Q, QuerySet
 from django.utils import timezone
-from mapping.models import ScanReport
 
 from registry.models import (
     CARROT_MAPPING_SET_NAMESPACE,
@@ -42,6 +40,7 @@ from registry.models import (
     MappingSet,
     MappingSetSeries,
 )
+from registry.permissions import owns_series
 
 ERROR = "error"
 WARNING = "warning"
@@ -64,7 +63,7 @@ CONFLICT_CODES = frozenset(
 )
 
 
-# Set versions, as in the DAG's libs/registry_import/set_versions.py: SemVer or
+# Set versions, as in the import's libs/registry_import/set_versions.py: SemVer or
 # an ISO date, the same scheme for every version of a set_uri, each new version
 # higher than all the others.
 _SEMVER = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
@@ -74,7 +73,7 @@ VERSION_FORMAT_HINT = (
 )
 
 
-# Uploads must name their set: without a mapping_set_id the DAG would store the
+# Uploads must name their set: without a mapping_set_id the import would store the
 # file as a new set under a new Carrot set id, which the downloadable file
 # wouldn't carry. A set's first version also needs a title (apply_set_title).
 REQUIRED_SET_SLOTS = (
@@ -105,7 +104,7 @@ class ValidationReport:
     license_id: str | None = None
     description: str = ""
     # True when title and description are the set's (apply_set_title), and so
-    # are sent to the DAG to use in place of the file's.
+    # are sent to the import to use in place of the file's.
     title_from_set: bool = False
 
     @property
@@ -203,7 +202,7 @@ def set_version_error(version: str, existing: list[str]) -> tuple[str, str] | No
     return None
 
 
-# As the DAG's full_validate_and_load_checks.license_iri_key and match_license.
+# As the import's full_validate_and_load_checks.license_iri_key and match_license.
 _LICENSE_IRI_SUFFIX = re.compile(r"(/legalcode(\.[a-z-]+)?|\.html|\.json|\.txt)$")
 
 
@@ -216,7 +215,7 @@ def license_iri_key(iri: str) -> str:
 
 def find_license(iri: str) -> str | None:
     """
-    The id of the License a file's license IRI stands for, as the DAG decides
+    The id of the License a file's license IRI stands for, as the import decides
     it: an exact license_iri, then an exact see_also, then the same IRI up to
     license_iri_key, preferring a License SPDX hasn't deprecated.
     """
@@ -224,7 +223,7 @@ def find_license(iri: str) -> str | None:
         return None
     key = license_iri_key(iri)
     best: tuple | None = None
-    # Only Licenses a new set may use, as the DAG's get_license_iris_query: a
+    # Only Licenses a new set may use, as the import's get_license_iris_query: a
     # retired License, kept because an existing set uses it, must not match.
     rows = License.objects.filter(is_open=True, is_deprecated=False).values_list(
         "id", "license_iri", "see_also", "is_deprecated"
@@ -366,7 +365,7 @@ def _check_set(metadata: dict[str, Any], report: ValidationReport) -> None:
     if license_iri not in (None, ""):
         report.license_id = find_license(str(license_iri))
         if report.license_id is None:
-            # As the DAG's resolve_license: the registry hosts open-licensed
+            # As the import's resolve_license: the registry hosts open-licensed
             # sets only, so a licence that isn't one of its Licenses is refused.
             report.error(
                 "license_not_allowed",
@@ -421,20 +420,17 @@ def unfinished_imports() -> QuerySet[ImportJob]:
     """
     Import jobs still under way: RUNNING, or PENDING and not stale.
 
-    A job is created PENDING before its file is stored and its DAG run is
-    triggered, so a worker that dies in between, or a run that never starts,
-    leaves it PENDING for good. Such a job stops counting once it's older than
-    REGISTRY_IMPORT_UNTRIGGERED_SECONDS without a DAG run id, or
-    REGISTRY_IMPORT_STALE_PENDING_SECONDS with one, so it can't block its set
-    version forever. It isn't changed: if its run does start late, the DAG's
+    A job is created PENDING before its file is stored, so an API process that
+    dies in between, or a worker that never picks the job up, leaves it
+    PENDING for good. Such a job stops counting once it's older than
+    REGISTRY_IMPORT_STALE_PENDING_SECONDS, so it can't block its set version
+    forever. It isn't changed: if the worker does start it late, the import's
     own checks under its set lock decide between it and any later import.
     """
-    now = timezone.now()
-    untriggered = now - timedelta(seconds=settings.REGISTRY_IMPORT_UNTRIGGERED_SECONDS)
-    queued = now - timedelta(seconds=settings.REGISTRY_IMPORT_STALE_PENDING_SECONDS)
-    stale = Q(status=ImportJobStatus.PENDING) & (
-        Q(dag_run_id="", created_at__lt=untriggered) | Q(created_at__lt=queued)
+    queued = timezone.now() - timedelta(
+        seconds=settings.REGISTRY_IMPORT_STALE_PENDING_SECONDS
     )
+    stale = Q(status=ImportJobStatus.PENDING, created_at__lt=queued)
     return ImportJob.objects.filter(
         status__in=[ImportJobStatus.PENDING, ImportJobStatus.RUNNING]
     ).exclude(stale)
@@ -507,47 +503,28 @@ def apply_set_title(report: ValidationReport) -> None:
     report.title_from_set = True
 
 
-def carrot_set_uuid(set_uri: str) -> uuid.UUID | None:
-    """The uuid of a Carrot set id ({CARROT_MAPPING_SET_NAMESPACE}{uuid})."""
-    if not set_uri.startswith(CARROT_MAPPING_SET_NAMESPACE):
-        return None
-    try:
-        return uuid.UUID(set_uri[len(CARROT_MAPPING_SET_NAMESPACE) :].strip("/"))
-    except ValueError:
-        return None
-
-
 def check_set_identity(report: ValidationReport, user) -> None:
-    """Whether ``user`` may add this version to this set_uri (see the DAG's rules)."""
+    """
+    Whether ``user``, a person uploading a file, may add this version to this
+    set_uri (see the import's rules).
+
+    Carrot set ids ({CARROT_MAPPING_SET_NAMESPACE}{uuid}) are reserved for
+    sets Mapper publishes from a scan report through its service account
+    (POST integrations/imports/), so no upload may use one.
+    """
     set_uri, set_version = report.set_uri, report.set_version
     if not set_uri or not set_version:
         return
-    set_uuid = carrot_set_uuid(set_uri)
-    if set_uuid and ScanReport.objects.filter(uuid=set_uuid).exists():
+    if set_uri.startswith(CARROT_MAPPING_SET_NAMESPACE):
         report.error(
             "set_uri_reserved",
-            f"Mapping set {set_uri} belongs to a scan report on this Carrot "
-            "instance; publish it from the scan report instead of uploading it",
-            column="mapping_set_id",
-        )
-    elif (
-        set_uuid
-        and MappingSetSeries.objects.filter(pk=set_uuid)
-        .exclude(set_uri=set_uri)
-        .exists()
-    ):
-        # A Carrot set id's series takes its uuid as its id, so it can't reuse
-        # the id another set already has.
-        report.error(
-            "set_uri_reserved",
-            f"Mapping set {set_uri} uses the id of another mapping set; use "
-            "another mapping_set_id",
+            f"Mapping set ids starting {CARROT_MAPPING_SET_NAMESPACE} are "
+            "reserved for mapping sets published from Carrot Mapper; publish it "
+            "from its scan report instead, or use another mapping_set_id",
             column="mapping_set_id",
         )
     series = MappingSetSeries.objects.filter(set_uri=set_uri).first()
-    if series is not None and (
-        series.publisher_id is None or series.publisher_id != user.pk
-    ):
+    if series is not None and not owns_series(user, series):
         report.error(
             "set_uri_not_owned",
             f"Mapping set {set_uri} already exists and was published by another "
@@ -562,7 +539,7 @@ def check_set_identity(report: ValidationReport, user) -> None:
     error = set_version_error(set_version, existing)
     if error is None:
         # A version still being imported counts too, so two versions loaded
-        # out of order are refused here rather than by the DAG later.
+        # out of order are refused here rather than by the import later.
         error = set_version_error(set_version, existing + in_flight_versions(set_uri))
         if error:
             error = (error[0], f"{error[1]} (counting versions still being imported)")

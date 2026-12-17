@@ -7,7 +7,8 @@ hand (see infra/README.md, step 3), and prod reuses Mapper's existing one.
 from azure.core.exceptions import ResourceExistsError
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from health.checks import blob_service_client
+
+from storage.service import blob_service_client
 
 
 class Command(BaseCommand):
