@@ -56,16 +56,6 @@ export function RegistryLandingPage({ canUpload }: { canUpload: boolean }) {
         </form>
         <RegistryLandingActions canUpload={canUpload} />
       </div>
-      <p className="text-center text-xs text-muted-foreground">
-        Published mappings are openly licensed. See the{" "}
-        <Link
-          href={REGISTRY_TERMS_PATH}
-          className="underline hover:text-foreground"
-        >
-          Registry Terms
-        </Link>
-        .
-      </p>
     </div>
   );
 }

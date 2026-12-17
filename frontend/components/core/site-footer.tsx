@@ -7,7 +7,18 @@ export function SiteFooter() {
   return (
     <footer className="border-t">
       <div className="mx-auto flex w-full max-w-[1800px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-muted-foreground md:px-8">
-        <span>Carrot Registry · University of Nottingham</span>
+        <Link href={"https://www.nottingham.ac.uk/"}>
+          <img
+            className="dark:hidden w-[200px]"
+            src="/logos/UoN-light.png"
+            alt="UoN Logo"
+          />
+          <img
+            className="hidden dark:block w-[200px]"
+            src="/logos/UoN-dark.png"
+            alt="UoN Logo"
+          />
+        </Link>
         <span className="flex gap-4">
           <Link href={REGISTRY_TERMS_PATH} className="hover:text-foreground">
             Registry Terms
