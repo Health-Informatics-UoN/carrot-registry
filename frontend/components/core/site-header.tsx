@@ -4,6 +4,7 @@ import { keycloakAccountUrl } from "@/auth/options";
 import { getSession } from "@/auth/session";
 import { SignInButton } from "@/components/auth/auth-buttons";
 import { UserMenu } from "./UserMenu";
+import { Home } from "lucide-react";
 
 const NAV = [
   { href: "/registry/mappings", label: "Mappings" },
@@ -27,6 +28,9 @@ export function SiteHeader() {
     <header className="border-b">
       <div className="mx-auto flex h-14 w-full max-w-[1800px] items-center justify-between gap-4 px-4 md:px-8">
         <nav className="flex items-center gap-5">
+          <Link href="/">
+            <Home className="size-4" />
+          </Link>
           {NAV.map((item) => (
             <Link
               key={item.href}
