@@ -36,6 +36,13 @@ The host ports differ from Mapper's, so both stacks can run at once.
 `/health/deps` returns 200 when the api can reach Postgres, blob storage and the
 Keycloak JWKS, and 503 otherwise; the reason for a failure is in the api logs.
 
+To log in to the web app locally, register on the Keycloak login page (the
+realm allows self-registration) or add a user in the Keycloak admin console,
+realm CARROT-REGISTRY, with a verified email. Keycloak issues every token with
+`iss` http://localhost:8180/realms/CARROT-REGISTRY (`KC_HOSTNAME`), whether the
+browser or a container asked, so the api and web check one issuer and reach
+Keycloak inside the network for keys and tokens.
+
 ## Backend without Docker
 
 ```bash
@@ -48,6 +55,19 @@ uv run pytest
 ```
 
 The backend reads `../.env`.
+
+## Frontend without Docker
+
+```bash
+docker compose up -d db azurite keycloak storage-init api worker
+docker compose stop web
+cd frontend
+cp .env.example .env.local   # then set KEYCLOAK_CLIENT_SECRET
+npm ci
+npx next dev -p 3100         # 3100 matches cr-web's redirect URI
+```
+
+See [frontend/README.md](frontend/README.md) for its settings.
 
 ## Releases
 

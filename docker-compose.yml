@@ -14,7 +14,10 @@ x-backend: &backend
     DB_HOST: db
     DB_PORT: 5432
     STORAGE_CONN_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
-    KEYCLOAK_ISSUER: http://keycloak:8080/realms/CARROT-REGISTRY
+    # Tokens' `iss` is Keycloak's public URL (KC_HOSTNAME below), the one the
+    # browser logs in at; the keys are fetched from inside the network.
+    KEYCLOAK_ISSUER: http://localhost:8180/realms/CARROT-REGISTRY
+    KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/CARROT-REGISTRY/protocol/openid-connect/certs
   depends_on:
     db:
       condition: service_healthy
@@ -50,6 +53,10 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:-admin}
+      # One issuer for every token, however Keycloak was reached: the browser
+      # uses localhost:8180, the containers keycloak:8080 (backchannel).
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       CR_WEB_CLIENT_SECRET: ${CR_WEB_CLIENT_SECRET}
       CR_WEB_URL: ${CR_WEB_URL:-http://localhost:3100}
       MAPPER_LOCAL_CLIENT_SECRET: ${MAPPER_LOCAL_CLIENT_SECRET}
@@ -78,8 +85,21 @@ services:
 
   web:
     build: ./frontend
+    environment:
+      BACKEND_URL: http://api:8000
+      # The browser is sent to the public URL; the server talks to Keycloak
+      # inside the network.
+      KEYCLOAK_ISSUER: http://localhost:8180/realms/CARROT-REGISTRY
+      KEYCLOAK_INTERNAL_ISSUER: http://keycloak:8080/realms/CARROT-REGISTRY
+      KEYCLOAK_CLIENT_ID: cr-web
+      KEYCLOAK_CLIENT_SECRET: ${CR_WEB_CLIENT_SECRET}
+      NEXTAUTH_URL: ${CR_WEB_URL:-http://localhost:3100}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
     ports:
       - "3100:3000"
+    depends_on:
+      - api
+      - keycloak
 
 volumes:
   pgdata:
