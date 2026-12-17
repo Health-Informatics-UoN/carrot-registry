@@ -51,7 +51,7 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = "config.urls"
 
-# Only drf-spectacular's Swagger UI page (api/v2/docs/) renders a template.
+# Only drf-spectacular's Swagger UI page (api/v2/swagger-ui/) renders a template.
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",

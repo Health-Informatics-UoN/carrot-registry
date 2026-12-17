@@ -8,7 +8,7 @@ urlpatterns = [
     path("api/v2/registry/", include("registry.urls")),
     path("api/v2/schema/", SpectacularAPIView.as_view(), name="schema"),
     path(
-        "api/v2/docs/",
+        "api/v2/swagger-ui/",
         SpectacularSwaggerView.as_view(url_name="schema"),
         name="swagger-ui",
     ),
