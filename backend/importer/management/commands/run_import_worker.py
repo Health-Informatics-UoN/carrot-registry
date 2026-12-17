@@ -1,9 +1,6 @@
-"""The CR import worker.
-
-Phase 0: only serves /health and waits for SIGTERM, so the uat worker app
-starts and stays healthy. Phase 2 adds the import loop (claim jobs with
-SELECT ... FOR UPDATE SKIP LOCKED, wake on LISTEN cr_import); see
-migration-plan.md, section 4.
+"""
+The CR import worker: runs the import jobs the API queues (see
+importer/worker.py), and serves /health for App Service.
 """
 
 import logging
@@ -13,6 +10,8 @@ import threading
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from health.server import start_health_server
+
+from importer.worker import Worker
 
 logger = logging.getLogger(__name__)
 
@@ -47,5 +46,4 @@ class Command(BaseCommand):
             logger.info("import worker stopped")
 
     def run(self, stop: threading.Event) -> None:
-        # No jobs to process yet (phase 2). Wait until asked to stop.
-        stop.wait()
+        Worker().run(stop)

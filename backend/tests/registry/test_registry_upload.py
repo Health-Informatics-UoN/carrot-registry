@@ -584,12 +584,19 @@ class TestUnfinishedImports(UploadTestBase):
         self.assertEqual(r.status_code, 409)
         self.assertIn("version_in_flight", self.codes(r))
 
-    def test_pending_job_stops_blocking_after_an_hour(self):
+    def test_pending_job_without_its_file_stops_blocking_after_an_hour(self):
         job = self.in_flight_job("1.0.0", status=ImportJobStatus.PENDING)
         self.age(job, minutes=30)
         self.assertEqual(self.upload().status_code, 409)
         self.age(job, minutes=61)
         self.assertEqual(self.upload().status_code, 202)
+
+    def test_available_pending_job_always_blocks(self):
+        # Its file is stored, so the worker will run it however late.
+        job = self.in_flight_job("1.0.0", status=ImportJobStatus.PENDING)
+        ImportJob.objects.filter(pk=job.pk).update(available_at=timezone.now())
+        self.age(job, hours=5)
+        self.assertEqual(self.upload().status_code, 409)
 
     def test_running_job_always_blocks(self):
         job = self.in_flight_job("1.0.0")
@@ -599,6 +606,9 @@ class TestUnfinishedImports(UploadTestBase):
     def test_stale_repeat_of_the_same_file_gets_a_new_job(self):
         first = self.upload()
         job = ImportJob.objects.get(pk=first.data["import_job_id"])
+        self.assertIsNotNone(job.available_at)
+        # As if the API died before storing the file: the job never ran.
+        ImportJob.objects.filter(pk=job.pk).update(available_at=None)
         self.age(job, minutes=61)
         second = self.upload()
         self.assertEqual(second.status_code, 202)

@@ -420,17 +420,21 @@ def unfinished_imports() -> QuerySet[ImportJob]:
     """
     Import jobs still under way: RUNNING, or PENDING and not stale.
 
-    A job is created PENDING before its file is stored, so an API process that
-    dies in between, or a worker that never picks the job up, leaves it
-    PENDING for good. Such a job stops counting once it's older than
-    REGISTRY_IMPORT_STALE_PENDING_SECONDS, so it can't block its set version
-    forever. It isn't changed: if the worker does start it late, the import's
-    own checks under its set lock decide between it and any later import.
+    A job is created PENDING before its file is stored, and only becomes
+    available to the worker (available_at) once it is. An API process that dies
+    in between leaves it PENDING and unavailable for good. Such a job stops
+    counting once it's older than REGISTRY_IMPORT_STALE_PENDING_SECONDS, so it
+    can't block its set version forever; the worker later marks it FAILED. An
+    available job still counts however long it waits: the worker will run it.
     """
     queued = timezone.now() - timedelta(
         seconds=settings.REGISTRY_IMPORT_STALE_PENDING_SECONDS
     )
-    stale = Q(status=ImportJobStatus.PENDING, created_at__lt=queued)
+    stale = Q(
+        status=ImportJobStatus.PENDING,
+        available_at__isnull=True,
+        created_at__lt=queued,
+    )
     return ImportJob.objects.filter(
         status__in=[ImportJobStatus.PENDING, ImportJobStatus.RUNNING]
     ).exclude(stale)

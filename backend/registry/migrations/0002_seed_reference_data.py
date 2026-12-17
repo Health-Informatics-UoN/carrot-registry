@@ -241,7 +241,8 @@ def seed_open_licenses(apps, schema_editor):
 # The prefixes of the subjects of Carrot's vocabulary ("V") mappings
 # (<prefix>:<concept_code>, e.g. ICD10:Z99.1), reserved by the import. A copy
 # of Mapper's rules exporter VOCABULARY_PREFIXES
-# (app/airflow/dags/libs/rules_export/sssom.py): keep them in sync.
+# (app/airflow/dags/libs/rules_export/sssom.py) and of importer/prefixes.py:
+# keep them in sync.
 VOCABULARY_FALLBACK_IRI = "https://carrot.ac.uk/registry/vocabularies/"
 VOCABULARY_PREFIXES = {
     "SNOMED": "http://snomed.info/id/",
