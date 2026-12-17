@@ -193,3 +193,23 @@ class TestServiceTokens(AuthTestBase):
     def test_service_token_needs_the_cr_api_audience(self):
         r = self.get(SERIES, service_token(aud="account"))
         self.assertEqual(r.status_code, 401)
+
+
+class TestJWKSURL(TestCase):
+    @override_settings(KEYCLOAK_ISSUER=ISSUER, KEYCLOAK_JWKS_URL="")
+    def test_defaults_to_the_issuers_keys(self):
+        from accounts.authentication import jwks_url
+
+        self.assertEqual(jwks_url(), f"{ISSUER}/protocol/openid-connect/certs")
+
+    @override_settings(
+        KEYCLOAK_ISSUER=ISSUER,
+        KEYCLOAK_JWKS_URL="http://keycloak:8080/realms/CARROT-REGISTRY/protocol/openid-connect/certs",
+    )
+    def test_override_for_an_internal_keycloak_url(self):
+        from accounts.authentication import jwks_url
+
+        self.assertEqual(
+            jwks_url(),
+            "http://keycloak:8080/realms/CARROT-REGISTRY/protocol/openid-connect/certs",
+        )

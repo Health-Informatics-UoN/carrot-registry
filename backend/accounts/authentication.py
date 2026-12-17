@@ -42,8 +42,16 @@ def _jwks_client(url: str) -> jwt.PyJWKClient:
     return jwt.PyJWKClient(url, cache_keys=True, lifespan=300, timeout=5)
 
 
+def jwks_url() -> str:
+    """KEYCLOAK_JWKS_URL, else the issuer's own key set."""
+    return (
+        settings.KEYCLOAK_JWKS_URL
+        or f"{settings.KEYCLOAK_ISSUER}/protocol/openid-connect/certs"
+    )
+
+
 def jwks_client() -> jwt.PyJWKClient:
-    return _jwks_client(f"{settings.KEYCLOAK_ISSUER}/protocol/openid-connect/certs")
+    return _jwks_client(jwks_url())
 
 
 def decode_token(token: str) -> dict:
