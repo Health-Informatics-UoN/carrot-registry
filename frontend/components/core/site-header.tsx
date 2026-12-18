@@ -10,6 +10,9 @@ import { Home } from "lucide-react";
 const NAV = [
   { href: "/mappings", label: "Mappings" },
   { href: "/mapping-sets", label: "Mapping sets" },
+  { href: "/terms", label: "Terms" },
+  // TODO: Add documentation link
+  // { href: "/documentation", label: "Documentation" },
 ];
 
 async function Account() {
