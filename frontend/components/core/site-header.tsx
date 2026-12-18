@@ -6,6 +6,7 @@ import { SignInButton } from "@/components/auth/auth-buttons";
 import { ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./UserMenu";
 import { Home } from "lucide-react";
+import Image from "next/image";
 
 const NAV = [
   { href: "/mappings", label: "Mappings" },
@@ -33,7 +34,7 @@ export function SiteHeader() {
       <div className="mx-auto flex h-14 w-full max-w-[1800px] items-center justify-between gap-4 px-4 md:px-8">
         <nav className="flex items-center gap-5">
           <Link href="/">
-            <Home className="size-4" />
+            <Image src="/icons/icon.svg" alt="Logo" width={32} height={32} />
           </Link>
           {NAV.map((item) => (
             <Link
