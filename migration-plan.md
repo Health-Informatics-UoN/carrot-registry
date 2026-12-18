@@ -116,6 +116,7 @@ The import validation and load code itself is already self-contained. Apart from
 - **Model:** add `Publisher(id, kind[account|external], account FK null, source_system, external_username, display_name, orcid)`. All four former user foreign keys point at `Publisher`.
   - `publisher_name()` and the `mine` filter switch to `Publisher`.
   - Ordering by `publisher__username` becomes `publisher__display_name`.
+  - An `account` and an `external` publisher can share a name (e.g. a Mapper user "alice" who also signs up to CR as "alice"). They are different publishers. The read API returns `publisher_detail {name, kind, source_system, orcid}` next to `publisher`, and the UI always shows where a publisher comes from ("Registry account" or "Carrot Mapper user"), plus their ORCID iD when known. The two are never matched by name.
 - **Permissions** (port `registry/permissions.py`):
   - Admin is the `cr-admin` role.
   - Owner checks compare `Publisher.account`.

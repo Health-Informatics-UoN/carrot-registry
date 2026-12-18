@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowLeft, Download, Home } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDateTime, orDash, termLabel } from "@/lib/registry/format";
+import { formatDateTime, termLabel } from "@/lib/registry/format";
 import { mappingSetHref } from "@/lib/registry/urls";
 import type {
   Mapping,
@@ -15,6 +15,7 @@ import { LicenseLink } from "./license-link";
 import { MappingSetMappingsTable } from "./mapping-set-mappings-table";
 import { MappingSetStatusNotice } from "./mapping-set-status-notice";
 import { MappingSetVersionActions } from "./mapping-set-version-actions";
+import { PublisherName } from "./publisher-name";
 
 export function MappingSetVersionDetails({
   mappingSet,
@@ -79,7 +80,10 @@ export function MappingSetVersionDetails({
           {mappingSet.description ? (
             <Detail label="Description" value={mappingSet.description} />
           ) : null}
-          <Detail label="Published by" value={orDash(mappingSet.publisher)} />
+          <Detail
+            label="Published by"
+            value={<PublisherName publisher={mappingSet.publisher_detail} />}
+          />
           <div className="flex items-end gap-2">
             <Detail label="Version" value={mappingSet.set_version} />
             {isLatest && <Badge variant="secondary">Latest</Badge>}

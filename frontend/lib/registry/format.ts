@@ -7,6 +7,7 @@ import type {
   Mapping,
   MappingSet,
   MappingSetSeries,
+  PublisherDetail,
   Term,
 } from "@/types/mapping-registry";
 
@@ -14,6 +15,29 @@ export const EMPTY = "—";
 
 /** A value for display, or a dash when it's missing. */
 export const orDash = (value: string | null | undefined) => value || EMPTY;
+
+/**
+ * Where a publisher comes from, so two publishers of the same name can be
+ * told apart: e.g. "Carrot Mapper user" or "Registry account".
+ */
+export function publisherOrigin(publisher: PublisherDetail): string {
+  if (publisher.kind === "ACCOUNT") return "Registry account";
+  // One Keycloak client per Mapper deployment: mapper-central, mapper-<site>.
+  if (publisher.source_system.startsWith("mapper-"))
+    return "Carrot Mapper user";
+  return `${publisher.source_system} user`;
+}
+
+/** A publisher as plain text, e.g. "alice (Carrot Mapper user)". */
+export function publisherText(publisher: PublisherDetail | null): string {
+  if (!publisher) return EMPTY;
+  return `${orDash(publisher.name)} (${publisherOrigin(publisher)})`;
+}
+
+/** The bare ORCID iD (0000-0000-0000-000X) in a stored value, if any. */
+export function orcidId(value: string): string | null {
+  return value.match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/)?.[0] ?? null;
+}
 
 // Shown as e.g. "3 Dec 2026" and "3 Dec 2026 16:27", the activity log's style.
 const DATE_FORMAT = "d MMM yyyy";

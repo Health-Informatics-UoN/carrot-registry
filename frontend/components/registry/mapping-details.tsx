@@ -34,6 +34,7 @@ import { LicenseLink } from "./license-link";
 import { BackToResultsLink } from "./back-to-results-link";
 import { NewerVersionAlert } from "./newer-version-alert";
 import { Section, optional, slotValue } from "./mapping-details-helpers";
+import { PublisherName } from "./publisher-name";
 
 export function MappingDetails({
   mapping,
@@ -254,7 +255,11 @@ export function MappingDetails({
           <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Detail
               label="Published by"
-              value={orDash(mapping.mapping_set.publisher)}
+              value={
+                <PublisherName
+                  publisher={mapping.mapping_set.publisher_detail}
+                />
+              }
             />
             <Detail label="Mapping set" value={mapping.mapping_set.title} />
             <Detail label="Version" value={mapping.mapping_set.set_version} />

@@ -45,6 +45,19 @@ export type Term = {
   ext_source_value: string;
 };
 
+/**
+ * Who published a set. Two publishers may share a name: a Registry account
+ * and a user of another system (e.g. Carrot Mapper, publishing through its
+ * service account) are different publishers, so show where each comes from.
+ */
+export type PublisherDetail = {
+  name: string;
+  kind: "ACCOUNT" | "EXTERNAL";
+  /** EXTERNAL only: the system that published for the user, e.g. "mapper-central". */
+  source_system: string;
+  orcid: string;
+};
+
 export type MappingSetBrief = {
   id: string;
   series: string;
@@ -54,6 +67,7 @@ export type MappingSetBrief = {
   status: string;
   license: string | null;
   publisher: string | null;
+  publisher_detail: PublisherDetail | null;
   subject_source_version: string;
   object_source: string;
   object_source_version: string;
@@ -115,6 +129,7 @@ export type MappingSet = {
   created_at: string;
   published_at: string | null;
   publisher: string | null;
+  publisher_detail: PublisherDetail | null;
   mapping_count: number;
   version_count?: number;
 };

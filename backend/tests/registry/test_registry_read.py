@@ -1,9 +1,11 @@
 import uuid
 from unittest.mock import patch
 
-from accounts.models import Publisher
 from django.test import TestCase
 from django.utils import timezone
+from rest_framework.test import APIClient
+
+from accounts.models import Publisher
 from registry.models import (
     CARROT_MAPPING_SET_NAMESPACE,
     ImportJob,
@@ -17,8 +19,6 @@ from registry.models import (
     TermKind,
     TermLevel,
 )
-from rest_framework.test import APIClient
-
 from tests.registry.registry_test_helper import make_account, series_id_for
 
 BASE = "/api/v2/registry/"
@@ -596,6 +596,7 @@ class TestRegistryUiSupport(RegistryReadTestBase):
         self.assertEqual(r.data["mapping_set"]["publisher"], "Ada Lovelace")
         r = self.get(f"mappings/{self.m1.id}/")
         self.assertIsNone(r.data["mapping_set"]["publisher"])
+        self.assertIsNone(r.data["mapping_set"]["publisher_detail"])
 
     def test_external_publisher_and_source(self):
         self.v2.publisher = Publisher.external(
@@ -614,6 +615,46 @@ class TestRegistryUiSupport(RegistryReadTestBase):
         Publisher.objects.filter(pk=self.v2.publisher_id).update(display_name="")
         r = self.get(f"mapping-sets/{self.v2.series_id}/versions/{self.v2.id}/")
         self.assertEqual(r.data["publisher"], "jdoe")
+
+    def test_publisher_detail_tells_apart_publishers_of_the_same_name(self):
+        # A Mapper user and a CR account, both shown as "alice".
+        self.owner.display_name = "alice"
+        self.owner.orcid = "0000-0002-1825-0097"
+        self.owner.save()
+        self.v1.publisher = Publisher.for_account(self.owner)
+        self.v1.save()
+        self.v2.publisher = Publisher.external(
+            "mapper-central", "alice", display_name="alice"
+        )
+        self.v2.save()
+
+        r = self.get(f"mapping-sets/{self.v1.series_id}/versions/{self.v1.id}/")
+        self.assertEqual(r.data["publisher"], "alice")
+        self.assertEqual(
+            r.data["publisher_detail"],
+            {
+                "name": "alice",
+                "kind": "ACCOUNT",
+                "source_system": "",
+                "orcid": "0000-0002-1825-0097",
+            },
+        )
+        r = self.get(f"mapping-sets/{self.v2.series_id}/versions/{self.v2.id}/")
+        self.assertEqual(r.data["publisher"], "alice")
+        self.assertEqual(
+            r.data["publisher_detail"],
+            {
+                "name": "alice",
+                "kind": "EXTERNAL",
+                "source_system": "mapper-central",
+                "orcid": "",
+            },
+        )
+        # And on the mapping set a mapping is in.
+        r = self.get(f"mappings/{self.m2.id}/")
+        self.assertEqual(r.data["mapping_set"]["publisher_detail"]["kind"], "EXTERNAL")
+        r = self.get(f"mappings/{self.m1.id}/")
+        self.assertEqual(r.data["mapping_set"]["publisher_detail"]["kind"], "ACCOUNT")
 
     def test_version_count_on_list(self):
         r = self.get("mapping-sets/", latest="true")

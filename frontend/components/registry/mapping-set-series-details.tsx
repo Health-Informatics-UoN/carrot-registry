@@ -7,12 +7,12 @@ import {
   describingVersion,
   formatDateTime,
   latestPublishedId,
-  orDash,
 } from "@/lib/registry/format";
 import type { MappingSet, MappingSetSeries } from "@/types/mapping-registry";
 import { Detail } from "./detail";
 import { BackToResultsLink } from "./back-to-results-link";
 import { MappingSetVersionsTable } from "./mapping-set-versions-table";
+import { PublisherName } from "./publisher-name";
 import { Tooltips } from "../core/Tooltips";
 import { cn } from "@/lib/utils";
 import { SssomUploadDialog } from "./upload/sssom-upload-dialog";
@@ -64,7 +64,12 @@ export function MappingSetSeriesDetails({
           {described?.description ? (
             <Detail label="Description" value={described.description} />
           ) : null}
-          <Detail label="Published by" value={orDash(described?.publisher)} />
+          <Detail
+            label="Published by"
+            value={
+              <PublisherName publisher={described?.publisher_detail ?? null} />
+            }
+          />
           <Detail
             label="Latest version"
             value={latest ? latest.set_version : EMPTY}
@@ -74,6 +79,7 @@ export function MappingSetSeriesDetails({
             label="Last published on"
             value={formatDateTime(latest?.published_at)}
           />
+          <Detail label="Set ID" value={series.set_uri} />
         </dl>
 
         <div className="border-t pt-5">

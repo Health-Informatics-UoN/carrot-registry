@@ -6,7 +6,7 @@ import { RESULTS_URL_KEYS } from "@/constants/mapping-registry";
 import {
   justificationLabel,
   omopVocabulary,
-  orDash,
+  publisherText,
   predicateLabel,
   termLabel,
 } from "@/lib/registry/format";
@@ -122,7 +122,12 @@ export function getMappingColumns({
       cell: ({ row }) => {
         const set = row.original.mapping_set;
         return (
-          <StackedCell details={[`v${set.set_version}`, orDash(set.publisher)]}>
+          <StackedCell
+            details={[
+              `v${set.set_version}`,
+              publisherText(set.publisher_detail),
+            ]}
+          >
             {set.title}
           </StackedCell>
         );

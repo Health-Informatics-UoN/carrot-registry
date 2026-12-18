@@ -2,6 +2,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from accounts.models import PublisherKind
 from registry.import_helpers import job_set_identity
 from registry.models import (
     REGISTRY_TERMS_VERSION,
@@ -328,12 +329,38 @@ def publisher_name(mapping_set) -> str | None:
     return publisher.name
 
 
+class PublisherDetailSerializer(serializers.Serializer):
+    """
+    Who published a set, with enough to tell apart two publishers of the same
+    name: a CR account and a user of another system (e.g. a Mapper user
+    publishing through Mapper) are different publishers, even when their
+    names match.
+    """
+
+    name = serializers.CharField(read_only=True)
+    kind = serializers.ChoiceField(choices=PublisherKind.choices, read_only=True)
+    source_system = serializers.CharField(
+        read_only=True,
+        help_text="EXTERNAL only: the system that published for the user, "
+        'e.g. "mapper-central". Blank for a CR account.',
+    )
+    orcid = serializers.CharField(read_only=True)
+
+
+def publisher_detail(mapping_set) -> dict | None:
+    publisher = mapping_set.publisher
+    if publisher is None:
+        return None
+    return PublisherDetailSerializer(publisher).data
+
+
 class MappingSetBriefSerializer(serializers.ModelSerializer):
     status = serializers.CharField(source="status_id")
     series = serializers.UUIDField(source="series_id", read_only=True)
     set_uri = serializers.CharField(source="series.set_uri", read_only=True)
     license = serializers.CharField(source="license_id", allow_null=True)
     publisher = serializers.SerializerMethodField()
+    publisher_detail = serializers.SerializerMethodField()
 
     class Meta:
         model = MappingSet
@@ -346,6 +373,7 @@ class MappingSetBriefSerializer(serializers.ModelSerializer):
             "status",
             "license",
             "publisher",
+            "publisher_detail",
             "subject_source_version",
             "object_source",
             "object_source_version",
@@ -354,6 +382,10 @@ class MappingSetBriefSerializer(serializers.ModelSerializer):
 
     def get_publisher(self, obj) -> str | None:
         return publisher_name(obj)
+
+    @extend_schema_field(PublisherDetailSerializer(allow_null=True))
+    def get_publisher_detail(self, obj) -> dict | None:
+        return publisher_detail(obj)
 
 
 class MappingSetSeriesSerializer(serializers.ModelSerializer):
@@ -450,6 +482,7 @@ class MappingSetListSerializer(serializers.ModelSerializer):
     origin = serializers.CharField(source="origin_id")
     license = serializers.CharField(source="license_id", allow_null=True)
     publisher = serializers.SerializerMethodField()
+    publisher_detail = serializers.SerializerMethodField()
     mapping_count = serializers.IntegerField(read_only=True)
     version_count = serializers.IntegerField(read_only=True, required=False)
 
@@ -474,12 +507,17 @@ class MappingSetListSerializer(serializers.ModelSerializer):
             "created_at",
             "published_at",
             "publisher",
+            "publisher_detail",
             "mapping_count",
             "version_count",
         ]
 
     def get_publisher(self, obj) -> str | None:
         return publisher_name(obj)
+
+    @extend_schema_field(PublisherDetailSerializer(allow_null=True))
+    def get_publisher_detail(self, obj) -> dict | None:
+        return publisher_detail(obj)
 
 
 class ImportProvenanceSerializer(serializers.ModelSerializer):
