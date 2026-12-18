@@ -1,3 +1,19 @@
-// "/" is the Registry's home page. App Service polls it as the web app's
-// health check, so it must stay cheap: it makes no API calls.
-export { default } from "./registry/page";
+import { Suspense } from "react";
+import { getSession } from "@/auth/session";
+import { sssomUploadsEnabled } from "@/constants";
+import { RegistryLandingPage } from "@/components/registry/registry-landing-page";
+
+async function Landing() {
+  const session = await getSession();
+  return (
+    <RegistryLandingPage canUpload={!!session && sssomUploadsEnabled()} />
+  );
+}
+
+export default function RegistryPage() {
+  return (
+    <Suspense fallback={<RegistryLandingPage canUpload={false} />}>
+      <Landing />
+    </Suspense>
+  );
+}
