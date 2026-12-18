@@ -50,7 +50,7 @@ Creating uat in phase 0 shows these problems on day one, not at cutover.
 | **1. Port the backend**             | Registry app, `Publisher`/`Account`, JWT auth, integration endpoints                        | —                                                                                                                                                            | Ported tests pass, and migrations run on uat at startup                                                            |
 | **2. Worker**                       | `run_import_worker` + the ported import modules                                             | Worker app settings (`REGISTRY_IMPORT_MAX_ACTIVE_RUNS`)                                                                                                      | An SSSOM upload on uat imports end to end                                                                          |
 | **3. Frontend**                     | CR Next.js with Keycloak login                                                              | uat custom domain + managed certificate                                                                                                                      | Login, browse, upload and import-status pages work on uat                                                          |
-| **3.5. Unified auth** (`auth-merge-plan.md`) | Shared realm file `CARROT-realm.json`; Mapper `KeycloakJWTAuthentication`, `Profile.keycloak_sub`, next-auth `KeycloakProvider`, OIDC `/admin`, `migrate_users_to_keycloak` command; `AUTH_PROVIDER` / `LEGACY_DJANGO_AUTH` flags | Create realms `CARROT-UAT` and `CARROT` with SMTP; recreate CR uat on `CARROT-UAT`; `cm-web`, `cm-api`, `cm-admin-oidc` and `cm-user-migrator` clients; `KEYCLOAK_*` settings on Mapper | Mapper and CR log in with the same account; existing Mapper users sign in with their old password; rehearsed on uat with a copy of prod users |
+| **3.5. Unified auth** (`auth-merge-plan.md`) | Shared realm file `CARROT-realm.json`; rename the `cr-web`/`cr-api`/`cr-admin` names in CR code and config to `carrot-registry-*`; Mapper `KeycloakJWTAuthentication`, `Profile.keycloak_sub`, next-auth `KeycloakProvider`, OIDC `/admin`, `migrate_users_to_keycloak` command; `AUTH_PROVIDER` / `LEGACY_DJANGO_AUTH` flags | Create realms `CARROT-UAT` and `CARROT` with SMTP; recreate CR uat on `CARROT-UAT`; `carrot-mapper-web`, `carrot-mapper-api`, `carrot-mapper-admin-oidc` and `carrot-mapper-user-migrator` clients; `KEYCLOAK_*` settings on Mapper | Mapper and CR log in with the same account; existing Mapper users sign in with their old password; rehearsed on uat with a copy of prod users |
 | **4. Mapper integration**           | `cr_client`, `registry_publish` DAG, `REGISTRY_MODE` flag; publisher sent by Keycloak `sub` | `mapper-test` service client in the shared realm; `CR_*` settings on Mapper's test environment                                                               | Mapper test publishes to CR uat, and the publishing user can manage the set from CR                                |
 | **5. Prod environment + rehearsal** | `import_from_mapper` command (users mapped by `Profile.keycloak_sub`), `deploy.production.yml` | Run Bicep for **prod**. README checklist for prod                                                                                                         | Migration rehearsed on uat with a copy of prod registry data; uat signed off                                       |
 | **6. Cutover, then clean up**       | §6 runbook                                                                                  | —                                                                                                                                                            | —                                                                                                                  |
@@ -67,7 +67,7 @@ Creating uat in phase 0 shows these problems on day one, not at cutover.
 | `ScanReportPermissionMixin`, `CanEditOrAdmin`, `activity_log`                                                                | `views.py:4,100`, `services.py:6,16`                                                    | Stay in Mapper, on Mapper's publish proxy view                                                              |
 | `files/views.py:11` imports `latest_published_set_metadata` for the SSSOM rules export                                       | Mapper                                                                                  | Mapper calls CR's public read API by `set_uri`, with a short timeout and a fallback                         |
 | Airflow trigger                                                                                                              | `services/worker_service.py:123`                                                        | CR worker (see §4)                                                                                          |
-| Admin = `is_staff`                                                                                                           | `registry/permissions.py:32`                                                            | Keycloak realm role `cr-admin`                                                                              |
+| Admin = `is_staff`                                                                                                           | `registry/permissions.py:32`                                                            | Keycloak realm role `carrot-registry-admin`                                                                              |
 | Django user login (dj-rest-auth + self-signed simplejwt), so CR and Mapper users are separate accounts                       | Mapper `authn/*`, `config/settings.py:203-294`, `next-client-app/auth/options.ts`        | Shared Keycloak realm `CARROT`. Mapper keeps `auth_user` as a local copy linked by `Profile.keycloak_sub` (phase 3.5) |
 
 The import validation and load code itself is already self-contained. Apart from the scan report lookup, it reads and writes only `registry_*` tables.
@@ -107,23 +107,25 @@ The realm is shared by CR and Mapper, so a Carrot user has one account. Mapper's
 
 **Realm** (`keycloak/CARROT-realm.json`, the canonical file; Mapper keeps a minimal dev copy):
 
+> The CR code and config still use the old names `cr-web`, `cr-api` and `cr-admin`. They are renamed to the names below in phase 3.5 (see `auth-merge-plan.md` §1), when the realm is recreated.
+
 - Self-registration with email verification, since anyone with an account may upload. SMTP is configured.
 - User profile attributes: `orcid` (user-editable, with the ORCID pattern validator) and `mapper_user_id` (admin-only, set by the user migration).
-- Realm roles: `cr-admin` and `cm-admin`.
+- Realm roles: `carrot-registry-admin` and `carrot-mapper-admin`.
 - Clients:
-  - `cr-web`: confidential, standard flow. Used by next-auth's `KeycloakProvider`.
-  - `cr-api`: the audience. An audience mapper adds `cr-api` to `cr-web` tokens.
-  - `cm-web`: Mapper's login client, confidential, standard flow, PKCE. It adds the `cm-api` audience. It must not be named `mapper-*`, because CR treats that prefix as a service client.
-  - `cm-api`: Mapper's API audience.
-  - `cm-admin-oidc`: the Django `/admin` session login in Mapper.
-  - `cm-user-migrator`: a service account with `realm-management: manage-users`, used only for the user migration and disabled afterwards.
+  - `carrot-registry-web`: confidential, standard flow. Used by next-auth's `KeycloakProvider`.
+  - `carrot-registry-api`: the audience. An audience mapper adds `carrot-registry-api` to `carrot-registry-web` tokens.
+  - `carrot-mapper-web`: Mapper's login client, confidential, standard flow, PKCE. It adds the `carrot-mapper-api` audience. It must not start with `mapper-`, because CR treats that prefix as a service client.
+  - `carrot-mapper-api`: Mapper's API audience.
+  - `carrot-mapper-admin-oidc`: the Django `/admin` session login in Mapper.
+  - `carrot-mapper-user-migrator`: a service account with `realm-management: manage-users`, used only for the user migration and disabled afterwards.
   - `mapper-<instance>`, e.g. `mapper-central`: confidential, service account only, client role `publish-on-behalf`. Create one per Mapper deployment, so local Mappers can publish later too.
-- An `orcid` protocol mapper puts the claim in `cr-web` and `cm-web` tokens.
+- An `orcid` protocol mapper puts the claim in `carrot-registry-web` and `carrot-mapper-web` tokens.
 - Secrets are injected at import time. Never commit them; the Mapper realm file currently commits one at line 854, which is removed and rotated in phase 3.5.
 
 **CR backend:**
 
-- `accounts/authentication.py`: a DRF `KeycloakJWTAuthentication` built on PyJWT `PyJWKClient`. It caches the JWKS and checks `iss`, `aud=cr-api` and `exp`.
+- `accounts/authentication.py`: a DRF `KeycloakJWTAuthentication` built on PyJWT `PyJWKClient`. It caches the JWKS and checks `iss`, `aud=carrot-registry-api` and `exp`.
   - **Human tokens:** create or update the `Account` on first use (sub, email, name, ORCID stored as a profile field).
   - **Service tokens:** `azp` must be a `mapper-*` client with `publish-on-behalf`.
 - **Model:** add `Publisher(id, kind[account|external], account FK null, source_system, external_username, display_name, orcid)`. All four former user foreign keys point at `Publisher`.
@@ -132,7 +134,7 @@ The realm is shared by CR and Mapper, so a Carrot user has one account. Mapper's
   - **Mapper users on the shared realm are `account` publishers.** Mapper sends the user's Keycloak `sub`, and CR resolves it to that person's `Account`. If they haven't logged in to CR yet, the `Account` is pre-created with `sub` set, and `sync_account` finds it by sub on their first CR login. So a set published from Mapper belongs to the same account the person uses in CR.
   - **`external` publishers are only for Mapper instances on other realms** (e.g. local Mappers) and for legacy users with no Keycloak account. An `account` and an `external` publisher can share a name. They are different publishers and are never matched by name. The read API returns `publisher_detail {name, kind, source_system, orcid}` next to `publisher`, and the UI shows where a publisher comes from ("Carrot account" or "<system> user"), plus their ORCID iD when known.
 - **Permissions** (port `registry/permissions.py`):
-  - Admin is the `cr-admin` role.
+  - Admin is the `carrot-registry-admin` role.
   - Owner checks compare `Publisher.account`. This covers sets published from Mapper, so their owners can manage them from CR.
   - A `mapper-*` service client acting for a user (`acting_sub`) may manage that user's `account` publisher's sets. Mapper itself enforces `CanEditOrAdmin` on the scan report before calling.
   - For `external` publishers, only the same `source_system` client may manage.

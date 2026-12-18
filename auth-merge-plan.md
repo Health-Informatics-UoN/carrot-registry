@@ -4,7 +4,7 @@
 
 ## Context
 
-Phase 3 of the split is done. CR logs people in with Keycloak (realm `CARROT-REGISTRY`, client `cr-web`, `accounts/authentication.py`). Mapper still uses Django users: a dj-rest-auth login, self-signed HS512 simplejwt tokens and a next-auth `CredentialsProvider`. With two auth systems:
+Phase 3 of the split is done. CR logs people in with Keycloak (realm `CARROT-REGISTRY`, client `cr-web` (renamed to `carrot-registry-web` in this phase), `accounts/authentication.py`). Mapper still uses Django users: a dj-rest-auth login, self-signed HS512 simplejwt tokens and a next-auth `CredentialsProvider`. With two auth systems:
 
 - a Carrot user has two accounts;
 - a CR login can't own the sets Mapper published for that user. Those sets are EXTERNAL publishers (`mapper-*`, username), and `owned_publishers` gives them only to the service client.
@@ -24,7 +24,7 @@ Goal: both apps log in through **one shared Keycloak realm**. Existing Django us
 - New shared realm `CARROT` (and `CARROT-UAT`). CR's uat realm is recreated. Airflow stays on `CARROT-MAPPER`, which is ops only and out of scope.
 - Any verified realm account can sign in to Mapper. A local `auth_user` is created on first login, and they see nothing until someone adds them to a project.
 - Password hashes are imported.
-- Django `/admin` logs in through Keycloak OIDC. `is_staff`/`is_superuser` come from the realm role `cm-admin`.
+- Django `/admin` logs in through Keycloak OIDC. `is_staff`/`is_superuser` come from the realm role `carrot-mapper-admin`.
 
 ## 1. Realm `CARROT` (canonical file in the CR repo)
 
@@ -32,51 +32,52 @@ Replace `carrot-registry/keycloak/CARROT-REGISTRY-realm.json` with `keycloak/CAR
 
 - **Settings kept from CR:** self-registration, verifyEmail, login with email, no duplicate emails, brute-force protection. Display name "Carrot", plus SMTP placeholders (needed for verification and reset emails).
 - **User profile:** an `orcid` attribute (user-editable, with the ORCID pattern validator), plus a hidden admin-only `mapper_user_id`.
-- **Realm roles:** `cr-admin` (existing) and the new `cm-admin`.
+- **Realm roles:** `carrot-registry-admin` (formerly `cr-admin`) and the new `carrot-mapper-admin`.
 - **Clients:**
-  - `cr-web` and `cr-api`: unchanged.
-  - **`cm-web`** (new): confidential, standard flow, PKCE. Redirect `${CM_WEB_URL}/api/auth/callback/keycloak`. Audience mapper adds `cm-api`. It must not be named `mapper-*`, because CR treats that prefix as a service client.
-  - **`cm-api`** (new): bearer-only audience.
-  - **`cm-admin-oidc`** (new): confidential, for the Django `/admin` session login.
+  - `carrot-registry-web` and `carrot-registry-api`: the former `cr-web` and `cr-api`, renamed (the realm is recreated anyway).
+  - **`carrot-mapper-web`** (new): confidential, standard flow, PKCE. Redirect `${CM_WEB_URL}/api/auth/callback/keycloak`. Audience mapper adds `carrot-mapper-api`. It must not start with `mapper-`, because CR treats that prefix as a service client.
+  - **`carrot-mapper-api`** (new): bearer-only audience.
+  - **`carrot-mapper-admin-oidc`** (new): confidential, for the Django `/admin` session login.
   - `mapper-<env>`: unchanged service accounts.
-  - **`cm-user-migrator`** (new): service account with `realm-management: manage-users`. It is used only by the migration command and is disabled after cutover.
-- **Protocol mapper** `orcid` → token claim on `cr-web` and `cm-web`. This also fixes CR, which reads `orcid` today but never receives it.
-- **Mapper repo:** a minimal dev copy `realm-config/CARROT-realm.json` (cm-web, cm-api, cm-admin, a dev user), imported by Mapper's existing Keycloak service. Standalone Mapper dev then works without the CR stack. `Carrot-Mapper.json` stays for Airflow.
+  - **`carrot-mapper-user-migrator`** (new): service account with `realm-management: manage-users`. It is used only by the migration command and is disabled after cutover.
+- **Protocol mapper** `orcid` → token claim on `carrot-registry-web` and `carrot-mapper-web`. This also fixes CR, which reads `orcid` today but never receives it.
+- **Mapper repo:** a minimal dev copy `realm-config/CARROT-realm.json` (carrot-mapper-web, carrot-mapper-api, carrot-mapper-admin, a dev user), imported by Mapper's existing Keycloak service. Standalone Mapper dev then works without the CR stack. `Carrot-Mapper.json` stays for Airflow.
 - **Mapper repo cleanup (same PR):** remove the committed `CARROT-AIRFLOW` secret (`realm-config/Carrot-Mapper.json:854`) in favour of `${VAR}` injection, and rotate it on deployed servers.
 
-**CR repo changes for this phase:** config only.
+**CR repo changes for this phase:** config, plus renaming the old `cr-*` client and role names.
 
 - `KEYCLOAK_ISSUER` → `…/realms/CARROT` in `.env.example`, `docker-compose.yml`, `infra/README.md` and the frontend `.env.example`.
 - Recreate the uat realm as `CARROT-UAT`.
-- No code changes: `sync_account` already reads `orcid` and verified email.
+- Rename `cr-web` → `carrot-registry-web`, `cr-api` → `carrot-registry-api` and `cr-admin` → `carrot-registry-admin` in the settings defaults (`backend/config/settings.py`), `accounts/{authentication,models,permissions,schema}.py`, `registry/{permissions,integration_views}.py`, `tests/test_authentication.py`, `frontend/auth/options.ts`, `frontend/app/api/auth/federated-logout/route.ts`, both `.env.example` files and the READMEs.
+- Otherwise no logic changes: `sync_account` already reads `orcid` and verified email.
 
 ## 2. Mapper backend (`app/api`)
 
 **New `authn/keycloak.py`: `KeycloakJWTAuthentication`.** Port CR's `backend/accounts/authentication.py`, which covers the PyJWKClient cache, the RS256/iss/aud/exp/azp checks and the 30s leeway.
 
-- Accept `azp` in `KEYCLOAK_WEB_CLIENTS` (`cm-web`).
+- Accept `azp` in `KEYCLOAK_WEB_CLIENTS` (`carrot-mapper-web`).
 - Resolve the user: look up `Profile.keycloak_sub` first.
   - If no row matches, create a `User` (username = `preferred_username`, email only if verified, names) plus its Profile (the existing `post_save` signal creates it), and set the sub.
   - If that username already belongs to an **unlinked** Django user, **refuse and log it**. Never link by name, because that would allow account takeover. After the migration every existing user is already linked by sub, so this only catches users the migration skipped.
 - Sync on each login, writing only when something changed:
   - email, first and last name, `Profile.orcid` (only when the claim isn't blank);
-  - `is_staff`/`is_superuser` = `cm-admin` in `realm_access.roles`.
+  - `is_staff`/`is_superuser` = `carrot-mapper-admin` in `realm_access.roles`.
   - Don't rewrite `username` for linked users: Keycloak lowercases usernames, and Mapper displays the original.
 
 **Rest of the backend:**
 
 - **Model:** `users/models.py` Profile gets `keycloak_sub = CharField(unique, null)`. This is a small table, so a normal migration is fine.
 - **Settings** (`config/settings.py`):
-  - add `KEYCLOAK_ISSUER`, `KEYCLOAK_AUDIENCE=cm-api`, `KEYCLOAK_WEB_CLIENTS=cm-web`, `KEYCLOAK_ADMIN_ROLE=cm-admin`, and an optional `KEYCLOAK_JWKS_URL` (an internal URL for Docker, when `iss` is `localhost`);
+  - add `KEYCLOAK_ISSUER`, `KEYCLOAK_AUDIENCE=carrot-mapper-api`, `KEYCLOAK_WEB_CLIENTS=carrot-mapper-web`, `KEYCLOAK_ADMIN_ROLE=carrot-mapper-admin`, and an optional `KEYCLOAK_JWKS_URL` (an internal URL for Docker, when `iss` is `localhost`);
   - `DEFAULT_AUTHENTICATION_CLASSES` becomes `[KeycloakJWTAuthentication, SessionAuthentication]`;
   - add `pyjwt[crypto]`.
 - **Transition window only:** keep simplejwt `JWTAuthentication` second in the list, behind `LEGACY_DJANGO_AUTH=true`, so the old frontend can be rolled back.
-- **Django admin:** add `mozilla-django-oidc` against client `cm-admin-oidc`, with a backend subclass that matches the user on `sub` (the same function as above) and applies `cm-admin`. `/admin/login` redirects to Keycloak.
+- **Django admin:** add `mozilla-django-oidc` against client `carrot-mapper-admin-oidc`, with a backend subclass that matches the user on `sub` (the same function as above) and applies `carrot-mapper-admin`. `/admin/login` redirects to Keycloak.
 - **Remove at cleanup (after the transition window):**
   - packages: dj-rest-auth, allauth (both apps, middleware `settings.py:100`), simplejwt, `rest_framework.authtoken`;
   - `authn/urls.py` routes `register/` (open to anyone today), `login/`, `token/*` and `password/reset/`, and `authn/views.py`;
   - `SIGNING_KEY`, `SIMPLE_JWT`, `REST_AUTH`, `ACCOUNT_*`;
-  - `default_super_user` and its entrypoint call. The first admin becomes a Keycloak user with `cm-admin`.
+  - `default_super_user` and its entrypoint call. The first admin becomes a Keycloak user with `carrot-mapper-admin`.
   - Before removing `TokenAuthentication`, check that no external client uses DRF tokens (the legacy `AZ_FUNCTION_USER` path, `mapping/permissions.py:31`).
 - **Kept:** `user/me/` and the user list and filter endpoints (the sharing pickers list local `auth_user`, so people appear after their first login or after the migration).
 
@@ -89,12 +90,12 @@ Replace `carrot-registry/keycloak/CARROT-REGISTRY-realm.json` with `keycloak/CAR
 - **Pages:**
   - `app/(public)/accounts/login/page.tsx` keeps its route, but becomes a "Sign in with your Carrot account" button that calls `signIn("keycloak")`.
   - `app/(protected)/password-reset/page.tsx` and `api/password-reset.ts` → a link to `${KEYCLOAK_ISSUER}/account`.
-- **Env:** `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID=cm-web`, `KEYCLOAK_CLIENT_SECRET`.
+- **Env:** `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID=carrot-mapper-web`, `KEYCLOAK_CLIENT_SECRET`.
 - **Transition flag:** `AUTH_PROVIDER=keycloak|credentials` picks the provider, for rollback. Remove it at cleanup.
 
 ## 4. User migration: `manage.py migrate_users_to_keycloak` (Mapper)
 
-The command is idempotent, has `--dry-run`, and writes a CSV report. It uses the `cm-user-migrator` client credentials and the Keycloak Admin API.
+The command is idempotent, has `--dry-run`, and writes a CSV report. It uses the `carrot-mapper-user-migrator` client credentials and the Keycloak Admin API.
 
 For each `auth_user` (with its profile):
 
@@ -105,7 +106,7 @@ For each `auth_user` (with its profile):
    - first and last name;
    - `enabled = is_active`;
    - attributes `orcid` and `mapper_user_id`;
-   - realm role `cm-admin` if `is_staff` or `is_superuser`.
+   - realm role `carrot-mapper-admin` if `is_staff` or `is_superuser`.
 3. **Password:** a Django hash `pbkdf2_sha256$<iter>$<salt>$<b64hash>` becomes a credential:
    - `credentialData {"algorithm":"pbkdf2-sha256","hashIterations":<iter>}`
    - `secretData {"value":"<b64hash>","salt":base64(<salt>.encode())}`
@@ -129,7 +130,7 @@ Re-run it just before the switch to pick up new users and password changes. It i
 3. **Rehearse on UAT** with a copy of the prod `auth_user`/`users_profile` tables: dry run, review the report, then the real run.
 4. **Prod switch:** run the migration, set `AUTH_PROVIDER=keycloak` and redeploy the frontend, then announce "same username and password; you'll be asked to verify your email".
    - Rollback: flip the flag back, since legacy tokens are still accepted.
-5. **After two weeks with no problems:** set `LEGACY_DJANGO_AUTH=false`, do the §2 removals, and disable `cm-user-migrator`.
+5. **After two weeks with no problems:** set `LEGACY_DJANGO_AUTH=false`, do the §2 removals, and disable `carrot-mapper-user-migrator`.
 
 ## 6. What changes in Phase 4 and later phases
 
@@ -141,7 +142,7 @@ Re-run it just before the switch to pick up new users and password changes. It i
 - **`import_from_mapper` (phase 5):** turns legacy `auth_user` ids into `Account(sub)` using the exported `Profile.keycloak_sub`. Claiming by email becomes a fallback only, and nobody needs a set-password email.
 - **Update `migration-plan.md`:**
   - add phase 3.5 to the delivery table;
-  - in §2, rename the realm to `CARROT` and add the `cm-*` clients;
+  - in §2, rename the realm to `CARROT` and add the `carrot-mapper-*` clients;
   - update the publisher rules in §2, §3 and §6 step 4.
 
 ## Critical files
@@ -154,23 +155,23 @@ Re-run it just before the switch to pick up new users and password changes. It i
   - `mapping/management/commands/default_super_user.py`, `entrypoint.sh`, `pyproject.toml`
   - `realm-config/*`, `docker-compose.yml`, `.env.example`, `CONTRIBUTING.md`
   - frontend: `auth/options.ts`, `auth/logout-button.tsx`, `lib/api/request.ts`, the 3 proxy routes, the login and password-reset pages
-- **CR:** `keycloak/CARROT-realm.json`, `.env.example`, `docker-compose.yml`, `infra/README.md`, `frontend/.env.example`
+- **CR:** `keycloak/CARROT-realm.json`, `.env.example`, `docker-compose.yml`, `infra/README.md`, `frontend/.env.example`, plus the files that hard-code the old `cr-*` names (see §1)
 - **Reuse from CR:** `backend/accounts/authentication.py` (token checks and the JWKS cache), `frontend/auth/{options,session}.ts`, `frontend/app/api/auth/federated-logout/route.ts`
 
 ## Verification
 
 - **Mapper unit tests:**
   - port CR's JWT auth tests (valid token, wrong aud/iss/azp, expired);
-  - test JIT creation, linking by sub, the refused unlinked-username collision and the `cm-admin` sync;
+  - test JIT creation, linking by sub, the refused unlinked-username collision and the `carrot-mapper-admin` sync;
   - test the migration command against a mocked Admin API: hash conversion, idempotency, the conflict report.
   - The existing suite should still pass, after moving the 4 `Token.objects.create` tests to `force_authenticate`.
 - **Hash compatibility (most important):**
-  - in local Keycloak, migrate a Django user created with a known password and log in through `cm-web` with that password;
+  - in local Keycloak, migrate a Django user created with a known password and log in through `carrot-mapper-web` with that password;
   - check that Keycloak rehashed it (the credential's algorithm changes);
   - try a user with an unusable password, who should be prompted to set one.
 - **Local end to end:**
   - log in to Mapper through Keycloak, check scan reports, projects and permissions are as before, and download a file;
-  - log in to `/admin` as a `cm-admin`;
+  - log in to `/admin` as a `carrot-mapper-admin`;
   - log in to CR with the **same account** and check the ORCID claim reaches `Account.orcid`;
   - federated logout ends both sessions.
 - **UAT rehearsal** with a copy of prod users: review the report, spot-check 5 real accounts with their owners, and confirm rollback via `AUTH_PROVIDER=credentials`.
