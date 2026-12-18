@@ -193,3 +193,11 @@ class TestServiceTokens(AuthTestBase):
     def test_service_token_needs_the_cr_api_audience(self):
         r = self.get(SERIES, service_token(aud="account"))
         self.assertEqual(r.status_code, 401)
+
+
+class TestJWKSURL(TestCase):
+    @override_settings(KEYCLOAK_ISSUER=ISSUER)
+    def test_is_the_issuers_keys(self):
+        from accounts.authentication import jwks_url
+
+        self.assertEqual(jwks_url(), f"{ISSUER}/protocol/openid-connect/certs")

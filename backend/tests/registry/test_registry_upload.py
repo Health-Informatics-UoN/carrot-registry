@@ -175,12 +175,12 @@ class TestValidate(UploadTestBase):
             self.assert_rejected(sssom(), "file_too_large")
 
     def test_size_limit_is_reported_in_megabytes(self):
-        with override_settings(REGISTRY_UPLOAD_MAX_BYTES=30 * 1024 * 1024):
+        with override_settings(REGISTRY_UPLOAD_MAX_BYTES=50 * 1024 * 1024):
             big = SimpleUploadedFile("set.sssom.tsv", b"")
-            big.size = 31_500_000
+            big.size = 52_500_000
             issue = validate_upload(big).issues[0]
         self.assertEqual(issue["code"], "file_too_large")
-        self.assertEqual(issue["message"], "The file is 30.04 MB; the limit is 30 MB")
+        self.assertEqual(issue["message"], "The file is 50.07 MB; the limit is 50 MB")
 
     def test_tsv_extension_and_byte_order_mark_are_accepted(self):
         r = self.validate(b"\xef\xbb\xbf" + sssom(), name="set.TSV")

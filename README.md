@@ -16,38 +16,69 @@ keycloak/   The CARROT-REGISTRY realm (no secrets; they come from env at import)
 
 ## Run locally
 
-Needs Docker.
+Needs Docker, [uv](https://docs.astral.sh/uv/) and Node 24. Docker runs
+Postgres, Azurite and Keycloak; the api, worker and web app run from source,
+each in its own terminal, and reload when their code changes.
+
+Once:
 
 ```bash
 cp .env.example .env
-docker compose up --build
+cp frontend/.env.example frontend/.env.local   # KEYCLOAK_CLIENT_SECRET = CR_WEB_CLIENT_SECRET in .env
 ```
 
-| What                | URL                                  |
-| ------------------- | ------------------------------------ |
-| api liveness        | http://localhost:8100/health         |
-| api dependencies    | http://localhost:8100/health/deps    |
-| worker liveness     | http://localhost:8101/health         |
-| web                 | http://localhost:3100                |
-| Keycloak admin      | http://localhost:8180 (admin/admin)  |
+Start the services, then set up the apps (again after pulling new migrations or
+dependencies):
+
+```bash
+docker compose up -d
+cd backend
+uv sync
+uv run python manage.py migrate
+uv run python manage.py create_storage_container
+cd ../frontend
+npm ci
+```
+
+Then run each app in its own terminal:
+
+```bash
+# api
+cd backend && uv run python manage.py runserver 8100
+
+# import worker: watchfiles restarts it when a .py file changes
+cd backend && uvx watchfiles --filter python "uv run python manage.py run_import_worker --port 8101" .
+
+# web
+cd frontend && npm run dev
+```
+
+Backend tests: `cd backend && uv run pytest`. The backend reads `../.env`; the
+web app reads `frontend/.env.local`.
+
+| What             | URL                                 |
+| ---------------- | ----------------------------------- |
+| api liveness     | http://localhost:8100/health        |
+| api dependencies | http://localhost:8100/health/deps   |
+| worker liveness  | http://localhost:8101/health        |
+| web              | http://localhost:3100               |
+| Keycloak admin   | http://localhost:8180 (admin/admin) |
 
 The host ports differ from Mapper's, so both stacks can run at once.
 
 `/health/deps` returns 200 when the api can reach Postgres, blob storage and the
 Keycloak JWKS, and 503 otherwise; the reason for a failure is in the api logs.
 
-## Backend without Docker
+To log in to the web app locally, use the realm user created on import:
+`dev` / `CR_DEV_USER_PASSWORD` from `.env` (default `dev`). The account email
+`dev@example.com` is already verified, and it has the `cr-admin` role.
+Self-registration is also enabled. Keycloak imports the realm only when it
+does not already exist, so recreate the Keycloak container after changing
+`keycloak/CARROT-REGISTRY-realm.json`. Keycloak issues every token with
+`iss` http://localhost:8180/realms/CARROT-REGISTRY (`KC_HOSTNAME`), however it
+was reached, so the api and web check one issuer.
 
-```bash
-docker compose up -d db azurite keycloak storage-init
-cd backend
-uv sync
-uv run python manage.py migrate
-uv run python manage.py runserver 8100
-uv run pytest
-```
-
-The backend reads `../.env`.
+See [frontend/README.md](frontend/README.md) for its settings.
 
 ## Releases
 

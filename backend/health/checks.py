@@ -8,6 +8,7 @@ connection strings or stack traces.
 import logging
 
 import requests
+from accounts.authentication import jwks_url
 from django.conf import settings
 from django.db import connection
 from storage.service import blob_service_client
@@ -31,10 +32,6 @@ def check_storage() -> str | None:
     if not container.exists(timeout=TIMEOUT_SECONDS):
         return f"container {settings.REGISTRY_SSSOM_CONTAINER!r} does not exist"
     return None
-
-
-def jwks_url() -> str:
-    return f"{settings.KEYCLOAK_ISSUER}/protocol/openid-connect/certs"
 
 
 def check_keycloak() -> str | None:

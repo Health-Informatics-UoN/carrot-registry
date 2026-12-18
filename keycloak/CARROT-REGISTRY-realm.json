@@ -106,6 +106,25 @@
   ],
   "users": [
     {
+      "username": "dev",
+      "enabled": true,
+      "email": "dev@example.com",
+      "emailVerified": true,
+      "firstName": "Dev",
+      "lastName": "User",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${CR_DEV_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "cr-admin",
+        "default-roles-carrot-registry"
+      ]
+    },
+    {
       "username": "service-account-mapper-local",
       "enabled": true,
       "serviceAccountClientId": "mapper-local",

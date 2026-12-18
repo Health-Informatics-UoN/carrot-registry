@@ -1,18 +1,19 @@
-// Placeholder until the registry pages move here (phase 3 of migration-plan.md).
-// App Service polls "/" as this app's health check, so keep it cheap.
-export default function Home() {
-  const version = process.env.APP_VERSION || "dev";
-  const commit = (process.env.GIT_SHA || "").slice(0, 7);
+import { Suspense } from "react";
+import { getSession } from "@/auth/session";
+import { sssomUploadsEnabled } from "@/constants";
+import { RegistryLandingPage } from "@/components/registry/registry-landing-page";
+
+async function Landing() {
+  const session = await getSession();
   return (
-    <main>
-      <h1>Carrot Registry</h1>
-      <p>Coming soon.</p>
-      <p>
-        <small>
-          Version {version}
-          {commit && ` (${commit})`}
-        </small>
-      </p>
-    </main>
+    <RegistryLandingPage canUpload={!!session && sssomUploadsEnabled()} />
+  );
+}
+
+export default function RegistryPage() {
+  return (
+    <Suspense fallback={<RegistryLandingPage canUpload={false} />}>
+      <Landing />
+    </Suspense>
   );
 }
