@@ -73,11 +73,11 @@ export function MappingDetails({
           </Link>
         ) : (
           <BackToResultsLink
-            fallbackHref="/registry/mappings"
+            fallbackHref="/mappings"
             sessionKey={RESULTS_URL_KEYS.mappings}
           />
         )}
-        <Link href="/registry">
+        <Link href="/">
           <Button variant="secondary">
             <Home className="size-4" />
           </Button>

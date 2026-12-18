@@ -47,7 +47,7 @@ export default function RegistryTermsPage() {
   return (
     <article className="mx-auto w-full max-w-3xl space-y-8 py-8">
       <Button asChild variant="ghost" size="sm" className="-ml-3">
-        <Link href="/registry">
+        <Link href="/">
           <ArrowLeft className="size-4" /> Back to Registry
         </Link>
       </Button>

@@ -100,7 +100,7 @@ export const STATIC_DIALOG_STYLE = {
 // REGISTRY_TERMS_VERSION in app/api/registry/models.py, which records the
 // version each publisher accepted; bump both whenever the terms change.
 export const REGISTRY_TERMS_VERSION = "2026-12-interim";
-export const REGISTRY_TERMS_PATH = "/registry/terms";
+export const REGISTRY_TERMS_PATH = "/terms";
 
 // Plain-English summary of each licence on the registry's open-licence
 // allowlist (seeded in app/api/registry/migrations/

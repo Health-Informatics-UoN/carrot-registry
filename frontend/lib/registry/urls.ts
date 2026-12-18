@@ -1,5 +1,5 @@
 export const mappingSetHref = (seriesId: string) =>
-  `/registry/mapping-sets/${encodeURIComponent(seriesId)}`;
+  `/mapping-sets/${encodeURIComponent(seriesId)}`;
 
 export const mappingSetVersionHref = (seriesId: string, versionId: string) =>
   `${mappingSetHref(seriesId)}/versions/${encodeURIComponent(versionId)}`;
@@ -8,7 +8,7 @@ export const mappingSetVersionHref = (seriesId: string, versionId: string) =>
 export const licenseHref = (spdxId: string) =>
   `https://spdx.org/licenses/${encodeURIComponent(spdxId)}`;
 
-export const IMPORTS_PATH = "/registry/imports";
+export const IMPORTS_PATH = "/imports";
 
 export const importJobHref = (importJobId: string) =>
   `${IMPORTS_PATH}/${encodeURIComponent(importJobId)}`;

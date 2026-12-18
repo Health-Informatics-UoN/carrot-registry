@@ -46,7 +46,7 @@ export function MappingSetVersionDetails({
         {originMapping ? (
           <Link
             className={backLinkClass}
-            href={`/registry/mappings/${originMapping.id}`}
+            href={`/mappings/${originMapping.id}`}
           >
             <ArrowLeft className="size-4" /> Back to mapping{" "}
             {termLabel(originMapping.subject)}
@@ -59,7 +59,7 @@ export function MappingSetVersionDetails({
             <ArrowLeft className="size-4" /> All versions of {mappingSet.title}
           </Link>
         )}
-        <Link href="/registry">
+        <Link href="/">
           <Button variant="secondary">
             <Home className="size-4" />
           </Button>

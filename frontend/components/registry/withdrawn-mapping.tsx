@@ -35,7 +35,7 @@ export function WithdrawnMapping({
           </Button>
         )}
         <Button asChild variant="outline">
-          <Link href="/registry">
+          <Link href="/">
             <ArrowLeft className="size-4" /> Back to Registry
           </Link>
         </Button>

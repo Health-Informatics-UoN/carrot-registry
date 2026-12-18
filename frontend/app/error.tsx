@@ -19,7 +19,7 @@ export default function Error({
         Try again
       </Button>
       <Button variant="ghost" asChild>
-        <Link href="/registry">Return to the Registry</Link>
+        <Link href="/">Return to the Registry</Link>
       </Button>
     </div>
   );

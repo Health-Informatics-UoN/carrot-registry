@@ -37,10 +37,10 @@ export function MappingSetSeriesDetails({
     <div className="mx-auto w-full max-w-4xl space-y-5 py-6">
       <div className="flex items-center justify-between">
         <BackToResultsLink
-          fallbackHref="/registry/mapping-sets"
+          fallbackHref="/mapping-sets"
           sessionKey={RESULTS_URL_KEYS.mappingSets}
         />
-        <Link href="/registry">
+        <Link href="/">
           <Button variant="secondary">
             <Home className="size-4" />
           </Button>

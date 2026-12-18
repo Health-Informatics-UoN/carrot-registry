@@ -51,8 +51,8 @@ export function RegistryListPage({
         onBrowse={(nextView) => {
           router.push(
             nextView === "mappings"
-              ? "/registry/mappings"
-              : "/registry/mapping-sets",
+              ? "/mappings"
+              : "/mapping-sets",
             { scroll: false },
           );
         }}

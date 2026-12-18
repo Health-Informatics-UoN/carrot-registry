@@ -7,7 +7,7 @@ export default function NotFound() {
       <h2 className="text-3xl font-semibold">404 Not Found</h2>
       <p>We could not find that page.</p>
       <Button asChild variant="ghost">
-        <Link href="/registry">Return to the Registry</Link>
+        <Link href="/">Return to the Registry</Link>
       </Button>
     </div>
   );

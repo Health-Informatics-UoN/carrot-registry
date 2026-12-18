@@ -8,8 +8,8 @@ import { UserMenu } from "./UserMenu";
 import { Home } from "lucide-react";
 
 const NAV = [
-  { href: "/registry/mappings", label: "Mappings" },
-  { href: "/registry/mapping-sets", label: "Mapping sets" },
+  { href: "/mappings", label: "Mappings" },
+  { href: "/mapping-sets", label: "Mapping sets" },
 ];
 
 async function Account() {

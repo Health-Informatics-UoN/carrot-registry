@@ -49,8 +49,8 @@ export function getMappingColumns({
               <Link
                 href={
                   fromMappingSetId
-                    ? `/registry/mappings/${row.original.id}?fromMappingSet=${encodeURIComponent(fromMappingSetId)}`
-                    : `/registry/mappings/${row.original.id}`
+                    ? `/mappings/${row.original.id}?fromMappingSet=${encodeURIComponent(fromMappingSetId)}`
+                    : `/mappings/${row.original.id}`
                 }
                 onClick={
                   fromMappingSetId

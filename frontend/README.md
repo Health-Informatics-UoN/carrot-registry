@@ -10,8 +10,8 @@ Mapper's `app/(public)/registry` pages.
   `Authorization: Bearer …` from the server only (`lib/api/request.ts`,
   `app/api/registry/*`). Sign-out also ends the Keycloak session
   (`app/api/auth/federated-logout`).
-- **Pages:** `/registry` (home, also served at `/`, the App Service health
-  check), `mappings`, `mapping-sets`, `mapping-sets/[setId]`,
+- **Pages:** `/` (home, the App Service health check; old `/registry/*`
+  links redirect to `/*`), `mappings`, `mapping-sets`, `mapping-sets/[setId]`,
   `.../versions/[versionId]`, `mappings/[id]`, `terms`, and for signed-in users
   `imports` and `imports/[id]` (import status and validation issues).
 - Pages that read the session or the API render inside `<Suspense>`, which

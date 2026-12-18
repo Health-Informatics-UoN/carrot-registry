@@ -31,7 +31,7 @@ export function RegistryLandingPage({ canUpload }: { canUpload: boolean }) {
     if (field !== DEFAULT_SEARCH_FIELD[view]) params.set("field", field);
     const search = params.toString();
     const path =
-      view === "sets" ? "/registry/mapping-sets" : "/registry/mappings";
+      view === "sets" ? "/mapping-sets" : "/mappings";
     router.push(`${path}${search ? `?${search}` : ""}`);
   }
 

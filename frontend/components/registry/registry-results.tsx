@@ -92,7 +92,7 @@ export function RegistryResults({
           <div>
             <Button variant="outline" size="sm" asChild>
               <Link
-                href={`/registry/${isMappings ? "mapping-sets" : "mappings"}`}
+                href={`/${isMappings ? "mapping-sets" : "mappings"}`}
               >
                 Browse all {isMappings ? "mapping sets" : "mappings"}
                 <ArrowRight className="size-4" />
