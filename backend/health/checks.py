@@ -8,10 +8,9 @@ connection strings or stack traces.
 import logging
 
 import requests
+from accounts.authentication import jwks_url
 from django.conf import settings
 from django.db import connection
-
-from accounts.authentication import jwks_url
 from storage.service import blob_service_client
 
 logger = logging.getLogger(__name__)
