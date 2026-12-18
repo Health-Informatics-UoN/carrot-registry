@@ -22,7 +22,11 @@ const REFRESH_MARGIN_SECONDS = 30;
 
 const now = () => Math.floor(Date.now() / 1000);
 
-async function refreshAccessToken(token: JWT): Promise<JWT> {
+/** Whether the access token is still good for at least REFRESH_MARGIN_SECONDS. */
+export const isAccessTokenFresh = (token: JWT) =>
+  now() < (token.expiresAt ?? 0) - REFRESH_MARGIN_SECONDS;
+
+export async function refreshAccessToken(token: JWT): Promise<JWT> {
   try {
     const response = await fetch(tokenUrl, {
       method: "POST",
@@ -82,11 +86,13 @@ export const options: NextAuthOptions = {
         };
       }
       if (!token.accessToken) return token;
-      if (now() < (token.expiresAt ?? 0) - REFRESH_MARGIN_SECONDS) return token;
+      if (isAccessTokenFresh(token)) return token;
       return refreshAccessToken(token);
     },
     async session({ session, token }) {
-      session.accessToken = token.accessToken;
+      // Never copy Keycloak tokens here: next-auth serves this object to the
+      // browser at /api/auth/session. Server code reads the token from the
+      // encrypted cookie with getAccessToken() in auth/session.ts.
       session.error = token.error;
       if (!token.accessToken) session.user = undefined;
       return session;

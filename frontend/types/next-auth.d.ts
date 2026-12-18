@@ -3,8 +3,6 @@ import "next-auth/jwt";
 
 declare module "next-auth" {
   interface Session {
-    /** Keycloak access token for the CR API; absent when signed out. */
-    accessToken?: string;
     error?: "RefreshAccessTokenError";
   }
 }
