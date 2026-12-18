@@ -120,7 +120,8 @@
         }
       ],
       "realmRoles": [
-        "cr-admin"
+        "cr-admin",
+        "default-roles-carrot-registry"
       ]
     },
     {
