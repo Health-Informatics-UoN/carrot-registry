@@ -69,9 +69,12 @@ The host ports differ from Mapper's, so both stacks can run at once.
 `/health/deps` returns 200 when the api can reach Postgres, blob storage and the
 Keycloak JWKS, and 503 otherwise; the reason for a failure is in the api logs.
 
-To log in to the web app locally, register on the Keycloak login page (the
-realm allows self-registration) or add a user in the Keycloak admin console,
-realm CARROT-REGISTRY, with a verified email. Keycloak issues every token with
+To log in to the web app locally, use the realm user created on import:
+`dev` / `CR_DEV_USER_PASSWORD` from `.env` (default `dev`). The account email
+`dev@example.com` is already verified, and it has the `cr-admin` role.
+Self-registration is also enabled. Keycloak imports the realm only when it
+does not already exist, so recreate the Keycloak container after changing
+`keycloak/CARROT-REGISTRY-realm.json`. Keycloak issues every token with
 `iss` http://localhost:8180/realms/CARROT-REGISTRY (`KC_HOSTNAME`), however it
 was reached, so the api and web check one issuer.
 
