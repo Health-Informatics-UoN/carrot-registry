@@ -36,7 +36,7 @@ export function SiteHeader() {
             <Link
               key={item.href}
               href={item.href}
-              className="hidden text-sm text-muted-foreground hover:text-foreground sm:inline"
+              className="hidden text-sm text-foreground hover:text-muted-foreground sm:inline"
             >
               {item.label}
             </Link>

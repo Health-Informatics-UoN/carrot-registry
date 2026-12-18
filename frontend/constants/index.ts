@@ -7,6 +7,7 @@ export const apiUrl = (
 
 /** Shown on the Registry Terms page for questions and takedown requests. */
 export const registryContactEmail = env("NEXT_PUBLIC_REGISTRY_CONTACT_EMAIL");
+console.log("registryContactEmail", registryContactEmail);
 
 /** SSSOM uploads from the web app; on unless set to "false". */
 export const sssomUploadsEnabled = () =>
