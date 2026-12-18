@@ -31,8 +31,8 @@ Read at request time, so one image serves uat and prod.
 | `NEXTAUTH_SECRET`        | Key Vault reference                                 |
 | `ENABLE_SSSOM_UPLOADS`   | Optional; `false` hides uploads                     |
 
-`REGISTRY_CONTACT_EMAIL` is read when the image is built (the terms page is
-prerendered).
+`NEXT_PUBLIC_REGISTRY_CONTACT_EMAIL` is read on runtime thanks to the package
+`next-runtime-env`.
 
 ## Develop
 

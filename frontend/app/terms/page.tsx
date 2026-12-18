@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 };
 
 const OPEN_LICENSES = Object.keys(LICENSE_SUMMARIES);
-// The page is prerendered, so this is read when the image is built.
+// This is read on runtime, thanks to the package `next-runtime-env`.
 const contactEmail = registryContactEmail || "thien.nguyen1@nottingham.ac.uk";
 
 function Section({
