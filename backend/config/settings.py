@@ -129,7 +129,7 @@ SPECTACULAR_SETTINGS = {
 # ---- Registry
 # Largest SSSOM file a person may upload (POST imports/).
 REGISTRY_UPLOAD_MAX_BYTES = int(
-    os.getenv("REGISTRY_UPLOAD_MAX_BYTES", str(30 * 1024 * 1024))
+    os.getenv("REGISTRY_UPLOAD_MAX_BYTES", str(50 * 1024 * 1024))
 )
 # Largest file another system may send (POST integrations/imports/). Larger,
 # as Mapper publishes whole scan reports.
