@@ -15,12 +15,15 @@ It shares Mapper's database, its Django users (password login with a self-signed
 - Keycloak for login;
 - its own import worker instead of Airflow.
 
-Mapper users must still be able to publish a scan report straight to CR. Mapper authenticates with a service account, and CR records the Mapper username as the publisher. Storage (the `registry-sssom` container) is reused as it is.
+A Carrot user should have **one account** for both apps. So, before the Mapper integration, Mapper also moves from Django users to Keycloak, in a realm `CARROT` shared with CR. Existing Django users are moved into it with their current passwords (phase 3.5, details in `auth-merge-plan.md`).
+
+Mapper users must still be able to publish a scan report straight to CR. Mapper authenticates with a service account and sends the user's Keycloak `sub`. CR records the publisher as that user's CR `Account`, so they can manage the sets Mapper published for them from CR. Storage (the `registry-sssom` container) is reused as it is.
 
 **Decisions already made:**
 
-- Mapper calls CR with a Keycloak service account.
-- Keycloak: a new realm `CARROT-REGISTRY` on the existing Keycloak server.
+- Mapper calls CR with a Keycloak service account and identifies the acting user by Keycloak `sub`.
+- Keycloak: a new shared realm `CARROT` (`CARROT-UAT` for uat) on the existing Keycloak server, used by both CR and Mapper. Mapper's Airflow stays on its own `CARROT-MAPPER` realm.
+- Existing Mapper users are moved to Keycloak with their Django password hashes (`pbkdf2-sha256`), so nobody needs to reset their password.
 - Imports run on CR's own worker, without Airflow.
 - CR moves to a new GitHub repository.
 
@@ -43,12 +46,13 @@ Creating uat in phase 0 shows these problems on day one, not at cutover.
 
 | Phase                               | Code                                                                                        | Infra (by hand)                                                                                                                                              | Done when                                                                                                          |
 | ----------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| **0. Foundation**                   | New repo, an empty Django app with `/health`, Dockerfiles, `release.yml` + `deploy.uat.yml` | Run Bicep for **uat**. Work through the README checklist for uat: DB, storage, Key Vault, the `CARROT-REGISTRY` realm, app settings, publish-profile secrets | A merge to `main` lands on uat automatically, and the uat api reaches Postgres, blob storage and the Keycloak JWKS |
+| **0. Foundation**                   | New repo, an empty Django app with `/health`, Dockerfiles, `release.yml` + `deploy.uat.yml` | Run Bicep for **uat**. Work through the README checklist for uat: DB, storage, Key Vault, the `CARROT-REGISTRY` realm (replaced by the shared `CARROT-UAT` realm in phase 3.5), app settings, publish-profile secrets | A merge to `main` lands on uat automatically, and the uat api reaches Postgres, blob storage and the Keycloak JWKS |
 | **1. Port the backend**             | Registry app, `Publisher`/`Account`, JWT auth, integration endpoints                        | —                                                                                                                                                            | Ported tests pass, and migrations run on uat at startup                                                            |
 | **2. Worker**                       | `run_import_worker` + the ported import modules                                             | Worker app settings (`REGISTRY_IMPORT_MAX_ACTIVE_RUNS`)                                                                                                      | An SSSOM upload on uat imports end to end                                                                          |
 | **3. Frontend**                     | CR Next.js with Keycloak login                                                              | uat custom domain + managed certificate                                                                                                                      | Login, browse, upload and import-status pages work on uat                                                          |
-| **4. Mapper integration**           | `cr_client`, `registry_publish` DAG, `REGISTRY_MODE` flag                                   | `mapper-test` Keycloak client; `CR_*` settings on Mapper's test environment                                                                                  | Mapper test publishes to CR uat                                                                                    |
-| **5. Prod environment + rehearsal** | `import_from_mapper` command, `deploy.production.yml`                                       | Run Bicep for **prod**. README checklist for prod                                                                                                            | Migration rehearsed on uat with a copy of prod registry data; uat signed off                                       |
+| **3.5. Unified auth** (`auth-merge-plan.md`) | Shared realm file `CARROT-realm.json`; Mapper `KeycloakJWTAuthentication`, `Profile.keycloak_sub`, next-auth `KeycloakProvider`, OIDC `/admin`, `migrate_users_to_keycloak` command; `AUTH_PROVIDER` / `LEGACY_DJANGO_AUTH` flags | Create realms `CARROT-UAT` and `CARROT` with SMTP; recreate CR uat on `CARROT-UAT`; `cm-web`, `cm-api`, `cm-admin-oidc` and `cm-user-migrator` clients; `KEYCLOAK_*` settings on Mapper | Mapper and CR log in with the same account; existing Mapper users sign in with their old password; rehearsed on uat with a copy of prod users |
+| **4. Mapper integration**           | `cr_client`, `registry_publish` DAG, `REGISTRY_MODE` flag; publisher sent by Keycloak `sub` | `mapper-test` service client in the shared realm; `CR_*` settings on Mapper's test environment                                                               | Mapper test publishes to CR uat, and the publishing user can manage the set from CR                                |
+| **5. Prod environment + rehearsal** | `import_from_mapper` command (users mapped by `Profile.keycloak_sub`), `deploy.production.yml` | Run Bicep for **prod**. README checklist for prod                                                                                                         | Migration rehearsed on uat with a copy of prod registry data; uat signed off                                       |
 | **6. Cutover, then clean up**       | §6 runbook                                                                                  | —                                                                                                                                                            | —                                                                                                                  |
 
 ## What currently ties CR to Mapper (each one must be cut)
@@ -64,6 +68,7 @@ Creating uat in phase 0 shows these problems on day one, not at cutover.
 | `files/views.py:11` imports `latest_published_set_metadata` for the SSSOM rules export                                       | Mapper                                                                                  | Mapper calls CR's public read API by `set_uri`, with a short timeout and a fallback                         |
 | Airflow trigger                                                                                                              | `services/worker_service.py:123`                                                        | CR worker (see §4)                                                                                          |
 | Admin = `is_staff`                                                                                                           | `registry/permissions.py:32`                                                            | Keycloak realm role `cr-admin`                                                                              |
+| Django user login (dj-rest-auth + self-signed simplejwt), so CR and Mapper users are separate accounts                       | Mapper `authn/*`, `config/settings.py:203-294`, `next-client-app/auth/options.ts`        | Shared Keycloak realm `CARROT`. Mapper keeps `auth_user` as a local copy linked by `Profile.keycloak_sub` (phase 3.5) |
 
 The import validation and load code itself is already self-contained. Apart from the scan report lookup, it reads and writes only `registry_*` tables.
 
@@ -87,7 +92,7 @@ The import validation and load code itself is already self-contained. Apart from
   backend/           Django project (config/, registry/, accounts/, importer/)
   frontend/          Next.js (registry pages + upload + import status)
   infra/             main.bicep + modules/, params/*.bicepparam
-  keycloak/          CARROT-REGISTRY-realm.json (no secrets; secrets come from env at import)
+  keycloak/          CARROT-realm.json, the shared CR + Mapper realm (no secrets; secrets come from env at import)
   .github/workflows  release.yml (reuse health-informatics-uon/workflows), deploy.uat.yml, deploy.production.yml
   docker-compose.yml local dev: pg + keycloak + rustfs/azurite + api + worker + web
   ```
@@ -96,17 +101,25 @@ The import validation and load code itself is already self-contained. Apart from
   - `api/paginations.CustomPagination`
 - **Migrations:** start again with one `0001_initial` that matches today's schema at `0012`, plus the identity and source changes. Keep `pg_trgm` (from `0005`) and the seed reference data (from `0002`, `0010`, `0011`). Keep table names `registry_*` so the data copy is a straight one.
 
-## 2. Auth and identity (Keycloak realm `CARROT-REGISTRY`)
+## 2. Auth and identity (shared Keycloak realm `CARROT`)
 
-**Realm** (`keycloak/CARROT-REGISTRY-realm.json`):
+The realm is shared by CR and Mapper, so a Carrot user has one account. Mapper's side of it (login, user migration, `/admin`) is phase 3.5, described in `auth-merge-plan.md`.
 
-- Self-registration with email verification, since anyone with an account may upload.
-- Realm role `cr-admin`.
+**Realm** (`keycloak/CARROT-realm.json`, the canonical file; Mapper keeps a minimal dev copy):
+
+- Self-registration with email verification, since anyone with an account may upload. SMTP is configured.
+- User profile attributes: `orcid` (user-editable, with the ORCID pattern validator) and `mapper_user_id` (admin-only, set by the user migration).
+- Realm roles: `cr-admin` and `cm-admin`.
 - Clients:
   - `cr-web`: confidential, standard flow. Used by next-auth's `KeycloakProvider`.
   - `cr-api`: the audience. An audience mapper adds `cr-api` to `cr-web` tokens.
+  - `cm-web`: Mapper's login client, confidential, standard flow, PKCE. It adds the `cm-api` audience. It must not be named `mapper-*`, because CR treats that prefix as a service client.
+  - `cm-api`: Mapper's API audience.
+  - `cm-admin-oidc`: the Django `/admin` session login in Mapper.
+  - `cm-user-migrator`: a service account with `realm-management: manage-users`, used only for the user migration and disabled afterwards.
   - `mapper-<instance>`, e.g. `mapper-central`: confidential, service account only, client role `publish-on-behalf`. Create one per Mapper deployment, so local Mappers can publish later too.
-- Secrets are injected at import time. Never commit them; the Mapper realm file currently commits one at line 854.
+- An `orcid` protocol mapper puts the claim in `cr-web` and `cm-web` tokens.
+- Secrets are injected at import time. Never commit them; the Mapper realm file currently commits one at line 854, which is removed and rotated in phase 3.5.
 
 **CR backend:**
 
@@ -116,12 +129,15 @@ The import validation and load code itself is already self-contained. Apart from
 - **Model:** add `Publisher(id, kind[account|external], account FK null, source_system, external_username, display_name, orcid)`. All four former user foreign keys point at `Publisher`.
   - `publisher_name()` and the `mine` filter switch to `Publisher`.
   - Ordering by `publisher__username` becomes `publisher__display_name`.
+  - **Mapper users on the shared realm are `account` publishers.** Mapper sends the user's Keycloak `sub`, and CR resolves it to that person's `Account`. If they haven't logged in to CR yet, the `Account` is pre-created with `sub` set, and `sync_account` finds it by sub on their first CR login. So a set published from Mapper belongs to the same account the person uses in CR.
+  - **`external` publishers are only for Mapper instances on other realms** (e.g. local Mappers) and for legacy users with no Keycloak account. An `account` and an `external` publisher can share a name. They are different publishers and are never matched by name. The read API returns `publisher_detail {name, kind, source_system, orcid}` next to `publisher`, and the UI shows where a publisher comes from ("Carrot account" or "<system> user"), plus their ORCID iD when known.
 - **Permissions** (port `registry/permissions.py`):
   - Admin is the `cr-admin` role.
-  - Owner checks compare `Publisher.account`.
-  - For `external` publishers, only the same `source_system` client may manage, i.e. Mapper acting for its user. Mapper itself enforces `CanEditOrAdmin` on the scan report before calling.
+  - Owner checks compare `Publisher.account`. This covers sets published from Mapper, so their owners can manage them from CR.
+  - A `mapper-*` service client acting for a user (`acting_sub`) may manage that user's `account` publisher's sets. Mapper itself enforces `CanEditOrAdmin` on the scan report before calling.
+  - For `external` publishers, only the same `source_system` client may manage.
 
-## 3. Publishing from Mapper (service account, username recorded)
+## 3. Publishing from Mapper (service account, user identified by Keycloak `sub`)
 
 **New CR integration endpoints:** `/api/v2/registry/integrations/`, service tokens only.
 
@@ -131,12 +147,12 @@ The import validation and load code itself is already self-contained. Apart from
   - `source_ref` and `source_url`
   - `release_type`, `title`, `description`, `license`, `status`
   - `terms_version`
-  - `publisher {username, display_name, orcid}`
+  - `publisher {sub, username, display_name, orcid}`. `sub` comes from Mapper's `Profile.keycloak_sub` and resolves to an `account` publisher. Without `sub` (a Mapper on another realm), CR falls back to an `external` publisher keyed by `(client, username)`.
 
   CR does the version bump, the in-flight and duplicate checks, and the advisory lock per `set_uri`. These move from `submit_direct_publish` (`services.py:188-317`). The service-client upload size limit is configurable separately.
 
 - `GET imports/<id>/`
-- `POST versions/<id>/publish|withdraw` with `acting_username`
+- `POST versions/<id>/publish|withdraw` with `acting_sub` (`acting_username` as the fallback for `external` publishers)
 
 **Mapper changes** (in this repo):
 
@@ -145,7 +161,7 @@ The import validation and load code itself is already self-contained. Apart from
   - `ScanReportRegistryPublishView`, kept at the same URL so the frontend is unchanged. It keeps `ScanReportPermissionMixin` and the activity log, and creates a Mapper `RegistryPublishRequest(scan_report, user, cr_job_id, status)`.
 - A new Airflow DAG `registry_publish` replaces direct publish inside `registry_import`. It reuses the existing `prepare_source.py` rules-export code, and runs:
   1. build the SSSOM TSV (it reads `mapping_*` and `omop.*` locally, which is fine because this is Mapper);
-  2. upload it to CR's `integrations/imports/` with the service token, including `auth_user.username` and `users_profile.orcid`;
+  2. upload it to CR's `integrations/imports/` with the service token, including `users_profile.keycloak_sub`, `auth_user.username` and `users_profile.orcid`;
   3. wait for the CR job with a deferrable or reschedule sensor;
   4. write a Mapper notification using the existing `libs/notifications.py` helpers.
 - `files/views.py:166-185` reads set metadata from CR's public API instead.
@@ -180,14 +196,14 @@ What Airflow does give us, and how CR keeps it:
 
 ## 6. Data migration and cutover
 
-1. **Before cutover:** CR uat and prod are deployed and tested. Register the `mapper-<env>` clients. Deploy Mapper with `REGISTRY_MODE=embedded` and the new code behind the flag.
+1. **Before cutover:** phase 3.5 is live in Mapper prod: Mapper logs in through the `CARROT` realm, and every migrated user has `Profile.keycloak_sub`. CR uat and prod are deployed and tested. Register the `mapper-<env>` clients. Deploy Mapper with `REGISTRY_MODE=embedded` and the new code behind the flag.
 2. **Freeze:**
    - Turn off publishing and upload in Mapper with the flag.
    - Wait until no `registry_importjob` is PENDING or RUNNING.
    - Mapper's `/registry` stays readable.
 3. **Export** from the Mapper DB:
    - `pg_dump --data-only -t 'registry_*'`
-   - an export of the referenced users: `SELECT u.id, username, email, first/last name, p.orcid` for every user id in the four FK columns and in `importjob.submitted_by`
+   - an export of the referenced users: `SELECT u.id, username, email, first/last name, p.orcid, p.keycloak_sub` for every user id in the four FK columns and in `importjob.submitted_by`
    - a scan report export of `id, uuid` for the referenced `source_scan_report_id`s
 
    Restore all of these into a `legacy` schema in the `cr` database.
@@ -195,8 +211,8 @@ What Airflow does give us, and how CR keeps it:
 4. **Transform:** `manage.py import_from_mapper`, idempotent, all in one transaction.
    - Copy the tables with `INSERT … SELECT`, **keeping UUID primary keys** so URLs and set IDs stay the same, and reset sequences.
    - Turn user ids into `Publisher` rows:
-     - Users behind a series with `source_scan_report` become `external` publishers with `source_system=mapper-central` and their username.
-     - SSSOM uploaders become `account` publishers waiting to be claimed. They are matched by verified email on their first CR login. Pre-create Keycloak accounts for them and send set-password emails.
+     - Every user with a `keycloak_sub` (all migrated Mapper users, whether they published from a scan report or uploaded SSSOM) becomes an `Account` with that `sub`, and an `account` publisher. They already have a Keycloak account, so no set-password emails are needed, and their sets are theirs on their first CR login.
+     - Fallback, only for a user the phase 3.5 migration skipped (no `keycloak_sub`): an `account` publisher waiting to be claimed by verified email on first CR login.
    - Turn `source_scan_report_id` into `source_ref=uuid` and `source_url`.
 5. **Verify:** compare row counts per table, check a sample of mapping checksums, and run smoke tests:
    - download an existing version (blob keys are unchanged, because storage is reused);
@@ -215,7 +231,9 @@ What Airflow does give us, and how CR keeps it:
 
 ## Critical files
 
-**Mapper (this repo):**
+The files for phase 3.5 (unified auth) are listed in `auth-merge-plan.md`.
+
+**Mapper:**
 
 - `app/api/registry/{models,services,views,permissions,validation}.py`
 - `app/api/files/views.py`
@@ -242,13 +260,15 @@ What Airflow does give us, and how CR keeps it:
   - Port `test_registry_{imports,lifecycle,publish,read,upload}.py`, plus `test_registry_import_{db,validate}.py` rewritten for the worker.
   - Add tests for JWT auth: a valid human token, a service token with and without `publish-on-behalf`, and wrong `aud` or `iss`.
   - Add tests for `Publisher` ownership and for the reserved namespace.
+  - Add tests for integration publishes with `sub`: the `Account` is pre-created or reused, and the person can manage the set after logging in to CR. Also test the `external` fallback with no `sub`.
+- **Unified auth (phase 3.5):** see the Verification section of `auth-merge-plan.md`.
 - **Worker:**
   - Two workers must never claim the same job.
   - An expired lease puts the job back in the queue.
   - Compare import timings with the current Airflow run on the largest real SSSOM file.
 - **Local end-to-end** with `docker compose` running both stacks:
   - log in to CR through Keycloak and upload an SSSOM file;
-  - publish a scan report from Mapper, then check the publisher shows the Mapper username and the Mapper notification arrives;
+  - publish a scan report from Mapper, then check the publisher is the user's Carrot account and the Mapper notification arrives; log in to CR as the same user and check they can manage that set;
   - withdraw a version from Mapper.
 - **Load testing**: Run load tests on the CR API and web app to ensure it can handle the expected traffic/load. Test with the largest SSSOM file and the most concurrent users.
 - **Bicep:** run `az bicep build` and `az deployment group what-if` against uat, then deploy uat and run the migration runbook on uat with a copy of the production registry tables before the real cutover.
