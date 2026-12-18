@@ -7,6 +7,7 @@ import { SiteHeader } from "@/components/core/site-header";
 import { ThemeProvider } from "@/components/core/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
+import { PublicEnvScript } from "next-runtime-env";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
 
@@ -26,6 +27,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       className={cn("font-sans", geist.variable)}
       suppressHydrationWarning
     >
+      <head>
+        <PublicEnvScript />
+      </head>
       <body className="flex min-h-svh flex-col bg-background text-foreground">
         <ThemeProvider
           attribute="class"

@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 
 const OPEN_LICENSES = Object.keys(LICENSE_SUMMARIES);
 // The page is prerendered, so this is read when the image is built.
-const contactEmail = registryContactEmail() || "thien.nguyen1@nottingham.ac.uk";
+const contactEmail = registryContactEmail || "thien.nguyen1@nottingham.ac.uk";
 
 function Section({
   id,
