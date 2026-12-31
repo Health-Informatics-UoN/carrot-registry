@@ -11,7 +11,7 @@ backend/    Django: the api, and the import worker (same image)
 frontend/   Next.js web app
 infra/      Bicep for the App Service apps, plus the manual setup checklist
 keycloak/   The CARROT-REGISTRY realm (no secrets; they come from env at import)
-.github/    CI, release (release.yml) and uat deploy (deploy.uat.yml)
+.github/    CI, release (release.yml), dev and uat deploys (deploy.uat.yml, build-and-deploy-dev.yml)
 ```
 
 ## Run locally
@@ -83,7 +83,9 @@ See [frontend/README.md](frontend/README.md) for its settings.
 ## Releases
 
 - Every merge to `main` builds both images (`release.yml`) and deploys them to
-  uat (`deploy.uat.yml`).
+  dev, then uat (`deploy.uat.yml`).
+- To test a branch on dev before merging, run `build-and-deploy-dev.yml` by hand
+  on that branch. The next merge to `main` replaces it.
 - Prod is deployed by hand from a release tag (added in phase 5).
 - The Azure apps themselves are created with Bicep, by hand: see
   [infra/README.md](infra/README.md).

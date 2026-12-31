@@ -2,7 +2,7 @@
 # https://github.com/Health-Informatics-UoN/workflows/blob/main/docs/samples/release.container.md
 #
 # Every merge to main builds and pushes both CR images (tagged edge and with the
-# commit sha). deploy.uat.yml then deploys them to uat. When semantic-release
+# commit sha). deploy.uat.yml then deploys them to dev and uat. When semantic-release
 # cuts a version, the images are also tagged with it, for prod.
 name: Release
 permissions:

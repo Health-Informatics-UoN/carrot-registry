@@ -1,0 +1,123 @@
+# Build and Deploy to Dev
+#
+# Started by hand, to test a branch on dev before merging it: pick the branch in
+# "Run workflow". Builds both images from that branch and deploys them to dev only.
+# Merges to main reach dev through release.yml -> deploy.uat.yml instead, which
+# replaces whatever branch is on dev.
+#
+# Every tag pushed here starts with "dev-", so a branch build can never overwrite
+# an image that release.yml built for uat or prod (edge, <sha>, 1.2.3).
+#
+# Needs the GitHub environment "dev", with the same variable and secret names as
+# "uat" (see deploy.uat.yml and infra/README.md, step 1).
+
+name: Build and Deploy to Dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Name for the image tag, pushed as dev-<name> (defaults to the branch name)"
+        required: false
+        default: ""
+
+env:
+  image-prefix: ghcr.io/health-informatics-uon/carrot-registry
+
+permissions:
+  contents: read
+  packages: write
+
+# Shared with the deploy-to-dev job in deploy.uat.yml: one dev deploy at a time.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    # Only dev's variables and secrets are available to this job.
+    environment: dev
+    env:
+      # Deploy the commit's tag, not the branch's: a new tag makes App Service
+      # actually pull the new image.
+      DEPLOY_TAG: dev-${{ github.sha }}
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Docker Login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # e.g. feat/phase-4 -> dev-feat-phase-4
+      - name: Set branch tag
+        env:
+          TAG_NAME: ${{ inputs.image_tag || github.ref_name }}
+        run: |
+          tag="dev-$(printf '%s' "$TAG_NAME" | tr -c 'A-Za-z0-9_.-' '-')"
+          echo "BRANCH_TAG=${tag:0:128}" >> "$GITHUB_ENV"
+
+      # Used by both the api and worker apps.
+      - name: Build and push backend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ${{ env.image-prefix }}/backend:${{ env.BRANCH_TAG }}
+            ${{ env.image-prefix }}/backend:${{ env.DEPLOY_TAG }}
+          build-args: |
+            APP_VERSION=${{ env.BRANCH_TAG }}
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ${{ env.image-prefix }}/frontend:${{ env.BRANCH_TAG }}
+            ${{ env.image-prefix }}/frontend:${{ env.DEPLOY_TAG }}
+          build-args: |
+            APP_VERSION=${{ env.BRANCH_TAG }}
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      # api first: it runs the database migrations at startup.
+      - name: Deploy api to dev
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ vars.CR_API_NAME }}
+          publish-profile: ${{ secrets.CR_API_PUBLISH_PROFILE }}
+          images: ${{ env.image-prefix }}/backend:${{ env.DEPLOY_TAG }}
+
+      - name: Deploy worker to dev
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ vars.CR_WORKER_NAME }}
+          publish-profile: ${{ secrets.CR_WORKER_PUBLISH_PROFILE }}
+          images: ${{ env.image-prefix }}/backend:${{ env.DEPLOY_TAG }}
+
+      - name: Deploy web to dev
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ vars.CR_WEB_NAME }}
+          publish-profile: ${{ secrets.CR_WEB_PUBLISH_PROFILE }}
+          images: ${{ env.image-prefix }}/frontend:${{ env.DEPLOY_TAG }}

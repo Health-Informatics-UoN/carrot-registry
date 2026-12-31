@@ -1,11 +1,11 @@
 targetScope = 'resourceGroup'
 
-@allowed(['uat', 'prod'])
+@allowed(['dev', 'uat', 'prod'])
 param env string
 param location string = resourceGroup().location
 @description('Resource id of the Linux App Service plan to host CR (create or choose it by hand; see README).')
 param appServicePlanId string
-@description('Image tag from the CR release workflow, e.g. 1.0.0 (prod) or edge (uat).')
+@description('Image tag from the CR release workflow, e.g. 1.0.0 (prod) or edge (dev, uat).')
 param imageTag string
 param imageRepository string = 'ghcr.io/health-informatics-uon/carrot-registry'
 param namePrefix string = 'carrot-registry'

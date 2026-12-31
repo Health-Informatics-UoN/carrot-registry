@@ -21,7 +21,7 @@ Goal: both apps log in through **one shared Keycloak realm**. Existing Django us
 
 **Decisions (agreed):**
 
-- New shared realm `CARROT` (and `CARROT-UAT`). CR's uat realm is recreated. Airflow stays on `CARROT-MAPPER`, which is ops only and out of scope.
+- New shared realm `CARROT` (plus `CARROT-DEV` and `CARROT-UAT`). CR's dev and uat realms are recreated. The auth merge is tested on dev first. Airflow stays on `CARROT-MAPPER`, which is ops only and out of scope.
 - Any verified realm account can sign in to Mapper. A local `auth_user` is created on first login, and they see nothing until someone adds them to a project.
 - Password hashes are imported.
 - Django `/admin` logs in through Keycloak OIDC. `is_staff`/`is_superuser` come from the realm role `carrot-mapper-admin`.
@@ -47,7 +47,7 @@ Replace `carrot-registry/keycloak/CARROT-REGISTRY-realm.json` with `keycloak/CAR
 **CR repo changes for this phase:** config, plus renaming the old `cr-*` client and role names.
 
 - `KEYCLOAK_ISSUER` → `…/realms/CARROT` in `.env.example`, `docker-compose.yml`, `infra/README.md` and the frontend `.env.example`.
-- Recreate the uat realm as `CARROT-UAT`.
+- Recreate the dev realm as `CARROT-DEV`, then the uat realm as `CARROT-UAT`.
 - Rename `cr-web` → `carrot-registry-web`, `cr-api` → `carrot-registry-api` and `cr-admin` → `carrot-registry-admin` in the settings defaults (`backend/config/settings.py`), `accounts/{authentication,models,permissions,schema}.py`, `registry/{permissions,integration_views}.py`, `tests/test_authentication.py`, `frontend/auth/options.ts`, `frontend/app/api/auth/federated-logout/route.ts`, both `.env.example` files and the READMEs.
 - Otherwise no logic changes: `sync_account` already reads `orcid` and verified email.
 
@@ -125,12 +125,18 @@ Re-run it just before the switch to pick up new users and password changes. It i
 
 ## 5. Rollout
 
-1. **Local, then Mapper test, then UAT:** deploy the code with `AUTH_PROVIDER=credentials` and `LEGACY_DJANGO_AUTH=true`. This changes nothing visible.
-2. **Create the realm and its clients.** Create `CARROT-UAT` (and recreate CR uat on it), then `CARROT` for prod, with SMTP configured.
-3. **Rehearse on UAT** with a copy of the prod `auth_user`/`users_profile` tables: dry run, review the report, then the real run.
-4. **Prod switch:** run the migration, set `AUTH_PROVIDER=keycloak` and redeploy the frontend, then announce "same username and password; you'll be asked to verify your email".
+1. **Dev first, from the feature branches (after local testing).** Both repos deploy a branch to dev with `build-and-deploy-dev.yml`, so the whole auth merge can be tested before anything is merged.
+   - Create `CARROT-DEV` with its clients and SMTP, and point CR dev and Mapper dev at it.
+   - Deploy both branches to dev, with `AUTH_PROVIDER=credentials` and `LEGACY_DJANGO_AUTH=true` on Mapper. Check that the old login still works.
+   - Run `migrate_users_to_keycloak` on Mapper dev's users: dry run, then the real run. Set `AUTH_PROVIDER=keycloak` and redeploy the frontend.
+   - Check that one account logs in to both apps, a migrated user's old password works, `/admin` works, and flipping `AUTH_PROVIDER` back works.
+   - A merge to `main` in either repo replaces the branch on dev, so redeploy the branch if that happens.
+2. **Create `CARROT-UAT` and its clients**, with SMTP configured, **before merging**. A CR merge to `main` deploys to dev and then straight to uat, and the renamed `carrot-registry-*` clients don't exist in uat's old realm. Switch CR uat's `KEYCLOAK_*` settings to the new realm together with the merge.
+3. **Merge both repos.** Mapper test gets the code with `AUTH_PROVIDER=credentials` and `LEGACY_DJANGO_AUTH=true`, which changes nothing visible. Create `CARROT` for prod, with SMTP configured.
+4. **Rehearse on UAT** with a copy of the prod `auth_user`/`users_profile` tables: dry run, review the report, then the real run.
+5. **Prod switch:** run the migration, set `AUTH_PROVIDER=keycloak` and redeploy the frontend, then announce "same username and password; you'll be asked to verify your email".
    - Rollback: flip the flag back, since legacy tokens are still accepted.
-5. **After two weeks with no problems:** set `LEGACY_DJANGO_AUTH=false`, do the §2 removals, and disable `carrot-mapper-user-migrator`.
+6. **After two weeks with no problems:** set `LEGACY_DJANGO_AUTH=false`, do the §2 removals, and disable `carrot-mapper-user-migrator`.
 
 ## 6. What changes in Phase 4 and later phases
 
@@ -174,4 +180,5 @@ Re-run it just before the switch to pick up new users and password changes. It i
   - log in to `/admin` as a `carrot-mapper-admin`;
   - log in to CR with the **same account** and check the ORCID claim reaches `Account.orcid`;
   - federated logout ends both sessions.
+- **Dev:** the checks in §5 step 1 pass on `CARROT-DEV` before either branch is merged.
 - **UAT rehearsal** with a copy of prod users: review the report, spot-check 5 real accounts with their owners, and confirm rollback via `AUTH_PROVIDER=credentials`.

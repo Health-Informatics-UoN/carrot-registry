@@ -22,7 +22,7 @@ Mapper users must still be able to publish a scan report straight to CR. Mapper 
 **Decisions already made:**
 
 - Mapper calls CR with a Keycloak service account and identifies the acting user by Keycloak `sub`.
-- Keycloak: a new shared realm `CARROT` (`CARROT-UAT` for uat) on the existing Keycloak server, used by both CR and Mapper. Mapper's Airflow stays on its own `CARROT-MAPPER` realm.
+- Keycloak: a new shared realm `CARROT` (`CARROT-DEV` for dev, `CARROT-UAT` for uat) on the existing Keycloak server, used by both CR and Mapper. Mapper's Airflow stays on its own `CARROT-MAPPER` realm.
 - Existing Mapper users are moved to Keycloak with their Django password hashes (`pbkdf2-sha256`), so nobody needs to reset their password.
 - Imports run on CR's own worker, without Airflow.
 - CR moves to a new GitHub repository.
@@ -35,9 +35,9 @@ Mapper users must still be able to publish a scan report straight to CR. Mapper 
 
 **Two separate mechanisms for CR:**
 
-- **Bicep creates the infrastructure.** It's run **by hand**, rarely: once to create uat, once to create prod, and again only when an app's configuration changes. It is not part of CI.
+- **Bicep creates the infrastructure.** It's run **by hand**, rarely: once each to create dev, uat and prod, and again only when an app's configuration changes. It is not part of CI.
 - **GitHub Actions ships the code** (the same pattern as Mapper's `release.yml` → `deploy.test.yml` / `deploy.production.yml`):
-  1. **Every merge to `main`:** `release.yml` builds and pushes the `backend` and `frontend` images. On success it triggers `deploy.uat.yml` (`on: workflow_run`), which runs `azure/webapps-deploy` with publish profiles to put the new images on the **uat** `api`, `worker` and `web` apps.
+  1. **Every merge to `main`:** `release.yml` builds and pushes the `backend` and `frontend` images. On success it triggers `deploy.uat.yml` (`on: workflow_run`), which runs `azure/webapps-deploy` with publish profiles to put the new images on the **dev** `api`, `worker` and `web` apps, then the **uat** ones. `build-and-deploy-dev.yml` is started by hand to put a branch on dev before it is merged.
   2. **Prod:** `deploy.production.yml` is started by hand (`workflow_dispatch`) with a release tag. It checks the images exist, needs approval through the `production` environment, and deploys the same three apps.
 
 So uat always runs the latest `main`, and prod gets an approved release.
@@ -50,7 +50,7 @@ Creating uat in phase 0 shows these problems on day one, not at cutover.
 | **1. Port the backend**             | Registry app, `Publisher`/`Account`, JWT auth, integration endpoints                        | —                                                                                                                                                            | Ported tests pass, and migrations run on uat at startup                                                            |
 | **2. Worker**                       | `run_import_worker` + the ported import modules                                             | Worker app settings (`REGISTRY_IMPORT_MAX_ACTIVE_RUNS`)                                                                                                      | An SSSOM upload on uat imports end to end                                                                          |
 | **3. Frontend**                     | CR Next.js with Keycloak login                                                              | uat custom domain + managed certificate                                                                                                                      | Login, browse, upload and import-status pages work on uat                                                          |
-| **3.5. Unified auth** (`auth-merge-plan.md`) | Shared realm file `CARROT-realm.json`; rename the `cr-web`/`cr-api`/`cr-admin` names in CR code and config to `carrot-registry-*`; Mapper `KeycloakJWTAuthentication`, `Profile.keycloak_sub`, next-auth `KeycloakProvider`, OIDC `/admin`, `migrate_users_to_keycloak` command; `AUTH_PROVIDER` / `LEGACY_DJANGO_AUTH` flags | Create realms `CARROT-UAT` and `CARROT` with SMTP; recreate CR uat on `CARROT-UAT`; `carrot-mapper-web`, `carrot-mapper-api`, `carrot-mapper-admin-oidc` and `carrot-mapper-user-migrator` clients; `KEYCLOAK_*` settings on Mapper | Mapper and CR log in with the same account; existing Mapper users sign in with their old password; rehearsed on uat with a copy of prod users |
+| **3.5. Unified auth** (`auth-merge-plan.md`) | Shared realm file `CARROT-realm.json`; rename the `cr-web`/`cr-api`/`cr-admin` names in CR code and config to `carrot-registry-*`; Mapper `KeycloakJWTAuthentication`, `Profile.keycloak_sub`, next-auth `KeycloakProvider`, OIDC `/admin`, `migrate_users_to_keycloak` command; `AUTH_PROVIDER` / `LEGACY_DJANGO_AUTH` flags | Create realms `CARROT-DEV`, `CARROT-UAT` and `CARROT` with SMTP; move CR dev and Mapper dev to `CARROT-DEV` first, then recreate CR uat on `CARROT-UAT`; `carrot-mapper-web`, `carrot-mapper-api`, `carrot-mapper-admin-oidc` and `carrot-mapper-user-migrator` clients; `KEYCLOAK_*` settings on Mapper | Mapper and CR log in with the same account; existing Mapper users sign in with their old password; tested on dev before merging, then rehearsed on uat with a copy of prod users |
 | **4. Mapper integration**           | `cr_client`, `registry_publish` DAG, `REGISTRY_MODE` flag; publisher sent by Keycloak `sub` | `mapper-test` service client in the shared realm; `CR_*` settings on Mapper's test environment                                                               | Mapper test publishes to CR uat, and the publishing user can manage the set from CR                                |
 | **5. Prod environment + rehearsal** | `import_from_mapper` command (users mapped by `Profile.keycloak_sub`), `deploy.production.yml` | Run Bicep for **prod**. README checklist for prod                                                                                                         | Migration rehearsed on uat with a copy of prod registry data; uat signed off                                       |
 | **6. Cutover, then clean up**       | §6 runbook                                                                                  | —                                                                                                                                                            | —                                                                                                                  |
@@ -93,7 +93,7 @@ The import validation and load code itself is already self-contained. Apart from
   frontend/          Next.js (registry pages + upload + import status)
   infra/             main.bicep + modules/, params/*.bicepparam
   keycloak/          CARROT-realm.json, the shared CR + Mapper realm (no secrets; secrets come from env at import)
-  .github/workflows  release.yml (reuse health-informatics-uon/workflows), deploy.uat.yml, deploy.production.yml
+  .github/workflows  release.yml (reuse health-informatics-uon/workflows), deploy.uat.yml (dev + uat), build-and-deploy-dev.yml, deploy.production.yml
   docker-compose.yml local dev: pg + keycloak + rustfs/azurite + api + worker + web
   ```
 - Copy these small Mapper utilities rather than depending on Mapper:
