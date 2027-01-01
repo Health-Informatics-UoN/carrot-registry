@@ -48,14 +48,14 @@ jobs:
       IMAGE_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.event.inputs.image_tag || 'edge' }}
     steps:
       # For a hand-picked tag, check both images exist before touching any app.
-      - uses: tyriis/docker-image-tag-exists@38fbe48ea68381eb3619a179f3f86df8879284c7 # v2026.6.0
+      - uses: tyriis/docker-image-tag-exists@3c2efb07d6d246045d25b24fe816484c3e28f5ea # v2026.6.0
         if: ${{ github.event_name == 'workflow_dispatch' && env.IMAGE_TAG != 'edge' }}
         with:
           registry: ghcr.io
           repository: health-informatics-uon/carrot-registry/backend
           tag: ${{ env.IMAGE_TAG }}
 
-      - uses: tyriis/docker-image-tag-exists@38fbe48ea68381eb3619a179f3f86df8879284c7 # v2026.6.0
+      - uses: tyriis/docker-image-tag-exists@3c2efb07d6d246045d25b24fe816484c3e28f5ea # v2026.6.0
         if: ${{ github.event_name == 'workflow_dispatch' && env.IMAGE_TAG != 'edge' }}
         with:
           registry: ghcr.io
