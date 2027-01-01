@@ -24,7 +24,7 @@ dependencies = [
 
 [dependency-groups]
 test = ["pytest>=8", "pytest-django>=4.9,<5"]
-dev = ["ruff==0.17.6"]
+dev = ["ruff==0.17.8"]
 
 [tool.uv]
 # This is a Django app, not a library: install its dependencies only.
